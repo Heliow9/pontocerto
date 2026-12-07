@@ -12,6 +12,7 @@ export function DashboardPage() {
   const [data, setData] = useState<any>(null);
   const state = useLoadState();
   const [updated, setUpdated] = useState("");
+  const [showMissingPunches, setShowMissingPunches] = useState(false);
   const load = () =>
     state.run(async () => {
       const { data } = await api.get("/dashboard");
@@ -116,6 +117,53 @@ export function DashboardPage() {
           <strong>{data.pendingAdjustments}</strong>
           <small>abrir solicitações</small>
         </a>
+        <button
+          type="button"
+          className="stat-card stat-link"
+          style={{ textAlign: "left" }}
+          aria-expanded={showMissingPunches}
+          aria-controls="dashboard-missing-punches"
+          onClick={() => setShowMissingPunches(!showMissingPunches)}
+        >
+          <span>Sem batida hoje</span>
+          <strong>{data.missingPunches?.length ?? 0}</strong>
+          <small>{showMissingPunches ? "Ocultar lista" : "Ver funcionários"}</small>
+        </button>
+      </section>
+
+      <section id="dashboard-missing-punches" hidden={!showMissingPunches}>
+        <div className="panel">
+          <div className="panel-title">
+            <div>
+              <h2>Funcionários sem batida hoje</h2>
+              <p>Jornada prevista já iniciada e nenhuma marcação no dia de trabalho.</p>
+            </div>
+          </div>
+          {!data.missingPunches?.length ? (
+            <Empty>Nenhum funcionário nesta situação.</Empty>
+          ) : (
+            <div className="table-wrap">
+              <DataTable>
+                <thead>
+                  <tr><th>Funcionário</th><th>Matrícula</th><th>Empresa</th><th>Entrada prevista</th></tr>
+                </thead>
+                <tbody>
+                  {data.missingPunches.map((employee: {
+                    id: number; name: string; registration_number: string | null;
+                    company_name: string; expected_entry: string;
+                  }) => (
+                    <tr key={employee.id}>
+                      <td>{employee.name}</td>
+                      <td>{employee.registration_number || "—"}</td>
+                      <td>{employee.company_name}</td>
+                      <td>{employee.expected_entry}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </DataTable>
+            </div>
+          )}
+        </div>
       </section>
 
       <section className="task-section" aria-label="Ações do dia a dia">
@@ -240,8 +288,8 @@ export function DashboardPage() {
             <strong>{data.workingNow}</strong>
           </div>
           <p className="muted">
-            Os indicadores de atraso e falta são atualizados quando o período é
-            processado pelo relatório ou pela tela de pontos.
+            O indicador de atraso usa a última apuração. A lista sem batida
+            consulta as marcações ao atualizar o painel.
           </p>
         </div>
       </section>

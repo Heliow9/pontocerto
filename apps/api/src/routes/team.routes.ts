@@ -33,7 +33,34 @@ export const auditRouter=Router();
 auditRouter.use(authMiddleware,requireRole("TENANT_ADMIN","RH","SUPERVISOR"));
 const auditQuery=z.object({page:z.coerce.number().int().min(1).default(1),userId:z.coerce.number().int().positive().optional(),tenantId:z.coerce.number().int().positive().optional(),companyId:z.coerce.number().int().positive().optional(),start:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),end:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),range:z.enum(["24h","7d","30d","90d"]).optional(),module:z.string().max(100).optional(),action:z.string().max(100).optional(),result:z.enum(["SUCCESS","ERROR"]).optional(),entity:z.string().max(100).optional(),format:z.enum(["json","csv","xlsx","pdf"]).default("json")});
 function auditWhere(req:any,global:boolean,q:z.infer<typeof auditQuery>){const where:string[]=[],args:any[]=[];if(!global){where.push("a.tenant_id=?");args.push(req.auth.tenantId);}else if(q.tenantId){where.push("a.tenant_id=?");args.push(q.tenantId);}if(q.companyId){where.push("a.company_id=?");args.push(q.companyId);}if(q.userId){where.push("a.user_id=?");args.push(q.userId);}if(q.start){where.push("a.created_at>=?");args.push(q.start);}if(q.end){where.push("a.created_at<DATE_ADD(?,INTERVAL 1 DAY)");args.push(q.end);}if(q.range){const hours={"24h":24,"7d":168,"30d":720,"90d":2160}[q.range];where.push("a.created_at>=DATE_SUB(NOW(),INTERVAL ? HOUR)");args.push(hours);}if(q.module){where.push("a.module=?");args.push(q.module);}if(q.action){where.push("a.action=?");args.push(q.action);}if(q.result){where.push("a.result=?");args.push(q.result);}if(q.entity){where.push("a.entity_type=?");args.push(q.entity);}return {clause:where.length?"WHERE "+where.join(" AND "):"",args};}
-function auditSelect(){return `SELECT a.id,a.tenant_id,t.name AS tenant_name,a.company_id,c.legal_name AS company_name,a.user_id,COALESCE(a.executor_name,u.name) AS user_name,COALESCE(a.executor_email,u.email) AS user_email,a.executor_role,a.module,a.action,a.entity_type,a.entity_id,a.result,a.created_at,a.ip_address,a.user_agent,a.before_data,a.after_data,a.details FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id LEFT JOIN tenants t ON t.id=a.tenant_id LEFT JOIN companies c ON c.id=a.company_id`;}
+function auditSelect() {
+  return `SELECT a.id,a.tenant_id,t.name AS tenant_name,a.company_id,c.legal_name AS company_name,
+    a.user_id,COALESCE(NULLIF(a.executor_name,''),u.name) AS user_name,
+    COALESCE(NULLIF(a.executor_email,''),u.email) AS user_email,
+    a.executor_role,a.module,a.action,a.entity_type,a.entity_id,a.result,
+    a.created_at,a.ip_address,a.user_agent,a.before_data,a.after_data,a.details,
+    COALESCE(affected_employee.name,affected_user.name,affected_company.legal_name) AS affected_name,
+    affected_employee.registration_number AS affected_registration
+  FROM audit_logs a
+  LEFT JOIN users u ON u.id=a.user_id AND u.tenant_id <=> a.tenant_id
+  LEFT JOIN tenants t ON t.id=a.tenant_id
+  LEFT JOIN companies c ON c.id=a.company_id AND c.tenant_id=a.tenant_id
+  LEFT JOIN time_entries p ON a.entity_type='time_entry' AND p.id=a.entity_id AND p.tenant_id=a.tenant_id
+  LEFT JOIN absences ab ON a.entity_type='absence' AND ab.id=a.entity_id AND ab.tenant_id=a.tenant_id
+  LEFT JOIN time_adjustments adj ON a.entity_type='time_adjustment' AND adj.id=a.entity_id AND adj.tenant_id=a.tenant_id
+  LEFT JOIN employees affected_employee ON affected_employee.tenant_id=a.tenant_id
+    AND affected_employee.id=CASE
+      WHEN a.entity_type IN ('employee','employee_overtime') THEN a.entity_id
+      WHEN a.entity_type IN ('time_entry','absence','time_adjustment') THEN
+        COALESCE(p.employee_id,ab.employee_id,adj.employee_id,
+          CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(a.after_data),a.after_data,NULL),'$.employeeId')),'null') AS UNSIGNED),
+          CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(a.before_data),a.before_data,NULL),'$.employee_id')),'null') AS UNSIGNED))
+      ELSE NULL END
+  LEFT JOIN users affected_user ON a.entity_type IN ('supervisor','user')
+    AND affected_user.id=a.entity_id AND affected_user.tenant_id=a.tenant_id
+  LEFT JOIN companies affected_company ON a.entity_type='company'
+    AND affected_company.id=a.entity_id AND affected_company.tenant_id=a.tenant_id`;
+}
 function auditCsv(rows:any[]){const keys=["id","tenant_name","company_name","user_name","user_email","executor_role","module","action","entity_type","entity_id","result","created_at","ip_address"];return "\uFEFF"+[keys.join(";"),...rows.map(r=>keys.map(k=>csvCell(r[k])).join(";"))].join("\r\n");}
 async function auditXlsx(rows:any[]){const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet("Auditoria");ws.columns=[{header:"ID",key:"id",width:10},{header:"Cliente",key:"tenant_name",width:24},{header:"Empresa",key:"company_name",width:28},{header:"Usuário",key:"user_name",width:24},{header:"E-mail",key:"user_email",width:28},{header:"Perfil",key:"executor_role",width:16},{header:"Módulo",key:"module",width:18},{header:"Ação",key:"action",width:26},{header:"Entidade",key:"entity_type",width:18},{header:"ID entidade",key:"entity_id",width:12},{header:"Resultado",key:"result",width:12},{header:"Data/hora",key:"created_at",width:22},{header:"IP",key:"ip_address",width:18}];for(const r of rows){const safe:any={};for(const col of ws.columns as any[]) {let v=r[col.key];if(typeof v==="string"&&/^[=+\-@]/.test(v))v="'"+v;safe[col.key]=v;}ws.addRow(safe);}ws.getRow(1).font={bold:true};ws.views=[{state:"frozen",ySplit:1}];ws.autoFilter={from:"A1",to:"M1"};return Buffer.from(await wb.xlsx.writeBuffer());}
 async function auditPdf(rows:any[],filters:any){return await new Promise<Buffer>((resolve,reject)=>{const doc=new PDFDocument({size:"A4",margin:36}),chunks:Buffer[]=[];doc.on("data",d=>chunks.push(d));doc.on("end",()=>resolve(Buffer.concat(chunks)));doc.on("error",reject);doc.fontSize(18).text("PONTO CERTO — Auditoria de Usuários");doc.moveDown(.4).fontSize(9).text(`Gerado em: ${new Date().toLocaleString("pt-BR")} | Filtros: ${JSON.stringify(filters)}`);doc.moveDown();for(const r of rows){doc.fontSize(8).text(`${r.created_at} | ${r.result} | ${r.tenant_name||""} | ${r.company_name||""} | ${r.user_name||"Sistema"} | ${r.module||""} | ${r.action} | ${r.entity_type}${r.entity_id?` #${r.entity_id}`:""}`);doc.moveDown(.25);}doc.end();});}

@@ -1,4 +1,5 @@
 import { pool } from "../db/pool.js";
+import type { PoolConnection } from "mysql2/promise";
 import {
   datesBetween,
   dateTimeMinutes,
@@ -37,6 +38,7 @@ type TimeEntryRow = {
   registered_at: string;
   manually_adjusted: number;
   entry_type?: string;
+  source?: string;
   scheduled_work_date?: string | null;
 };
 
@@ -195,13 +197,29 @@ export function scheduledBreakMinutes(day: { exit_1?: string | null; entry_2?: s
 
 export function adjustWorkedMinutesForScheduledBreak(
   entries: TimeEntryRow[],
-  day: { exit_1?: string | null; entry_2?: string | null },
+  day: { entry_1?: string | null; exit_1?: string | null; entry_2?: string | null },
   enabled: boolean,
 ): { workedMinutes: number; deductedMinutes: number } {
   const raw = pairWorkedMinutes(entries);
-  if (!enabled || entries.length !== 2)
+  const [first, last] = [...entries].sort((a, b) => a.registered_at.localeCompare(b.registered_at));
+  if (!enabled || entries.length !== 2 || !raw ||
+      (first.entry_type && !["CLOCK_IN", "OTHER"].includes(first.entry_type)) ||
+      (last.entry_type && !["CLOCK_OUT", "OTHER"].includes(last.entry_type) &&
+        !(last.source === "CONTROL_ID" && last.entry_type === "BREAK_OUT")))
     return { workedMinutes: raw, deductedMinutes: 0 };
-  const deductedMinutes = Math.min(raw, scheduledBreakMinutes(day));
+  const duration = scheduledBreakMinutes(day);
+  const breakClock = clockMinutes(day.exit_1);
+  if (!duration || breakClock === null)
+    return { workedMinutes: raw, deductedMinutes: 0 };
+  const workDate = first.scheduled_work_date || first.registered_at.slice(0, 10);
+  const offset = (Date.parse(first.registered_at.slice(0, 10)) - Date.parse(workDate)) / 60000;
+  const workStart = offset + dateTimeMinutes(first.registered_at);
+  const shiftStart = clockMinutes(day.entry_1);
+  const breakStart = breakClock + (shiftStart !== null && breakClock < shiftStart ? 1440 : 0);
+  const deductedMinutes = Math.max(
+    0,
+    Math.min(workStart + raw, breakStart + duration) - Math.max(workStart, breakStart),
+  );
   return { workedMinutes: raw - deductedMinutes, deductedMinutes };
 }
 
@@ -226,7 +244,8 @@ export async function processPeriod(params: {
   end: string;
   employeeId?: number;
   employeeIds?: number[];
-}) {
+  historical?: boolean;
+}, db: Pick<PoolConnection, "query"> = pool) {
   const {
     tenantId,
     start,
@@ -237,20 +256,18 @@ export async function processPeriod(params: {
   if (selectedEmployeeIds && !selectedEmployeeIds.length)
     return { processed: 0, employees: 0, days: 0 };
 
-  const employeeSql = employeeId
-    ? `SELECT id, company_id, work_schedule_id, auto_deduct_scheduled_break FROM employees
-       WHERE tenant_id = ? AND active = 1 AND id = ?`
-    : selectedEmployeeIds
-      ? `SELECT id, company_id, work_schedule_id, auto_deduct_scheduled_break FROM employees
-       WHERE tenant_id = ? AND active = 1 AND id IN (${selectedEmployeeIds.map(() => "?").join(",")})`
-      : `SELECT id, company_id, work_schedule_id, auto_deduct_scheduled_break FROM employees
-       WHERE tenant_id = ? AND active = 1`;
+  const employeeFilter = employeeId ? "AND id=?" : selectedEmployeeIds
+    ? `AND id IN (${selectedEmployeeIds.map(() => "?").join(",")})` : "";
   const employeeParams = employeeId
     ? [tenantId, employeeId]
     : selectedEmployeeIds
       ? [tenantId, ...selectedEmployeeIds]
       : [tenantId];
-  const [employeeRows] = await pool.query<any[]>(employeeSql, employeeParams);
+  const [employeeRows] = await db.query<any[]>(
+    `SELECT id, company_id, work_schedule_id, auto_deduct_scheduled_break, active, admission_date
+       FROM employees WHERE tenant_id=? ${params.historical ? "" : "AND active=1"} ${employeeFilter}`,
+    employeeParams,
+  );
 
   if (employeeId && employeeRows.length === 0) {
     throw new Error("Funcionário não encontrado neste tenant.");
@@ -264,7 +281,7 @@ export async function processPeriod(params: {
 
   if (scheduleIds.length) {
     const placeholders = scheduleIds.map(() => "?").join(",");
-    const [schedules] = await pool.query<any[]>(
+    const [schedules] = await db.query<any[]>(
       `SELECT id, tolerance_late_minutes, tolerance_overtime_minutes
          FROM work_schedules
         WHERE tenant_id = ? AND id IN (${placeholders})`,
@@ -272,7 +289,7 @@ export async function processPeriod(params: {
     );
     for (const row of schedules) scheduleById.set(row.id, row);
 
-    const [days] = await pool.query<any[]>(
+    const [days] = await db.query<any[]>(
       `SELECT work_schedule_id, weekday, is_day_off, expected_minutes, entry_1, exit_1, entry_2, exit_2
          FROM work_schedule_days
         WHERE tenant_id = ? AND work_schedule_id IN (${placeholders})`,
@@ -287,8 +304,8 @@ export async function processPeriod(params: {
   const overtimeOverrides = new Map<string, string>();
   if (employeeIds.length) {
     const placeholders = employeeIds.map(() => "?").join(",");
-    const [entries] = await pool.query<any[]>(
-      `SELECT id, employee_id, registered_at, manually_adjusted, entry_type, scheduled_work_date
+    const [entries] = await db.query<any[]>(
+      `SELECT id, employee_id, registered_at, manually_adjusted, entry_type, scheduled_work_date, source
          FROM time_entries
         WHERE tenant_id = ?
           AND employee_id IN (${placeholders})
@@ -306,7 +323,7 @@ export async function processPeriod(params: {
       list.push(entry);
       entriesByEmployeeDate.set(key, list);
     }
-    const [overrides] = await pool.query<any[]>(
+    const [overrides] = await db.query<any[]>(
       `SELECT employee_id,work_date,reason
          FROM employee_overtime_overrides
         WHERE tenant_id=? AND active=1 AND override_type='IGNORE_OVERTIME'
@@ -317,14 +334,14 @@ export async function processPeriod(params: {
       overtimeOverrides.set(`${row.employee_id}:${String(row.work_date).slice(0, 10)}`, row.reason);
   }
 
-  const [holidays] = await pool.query<any[]>(
+  const [holidays] = await db.query<any[]>(
     `SELECT company_id, holiday_date, name
        FROM holidays
       WHERE tenant_id = ? AND holiday_date BETWEEN ? AND ?`,
     [tenantId, start, end],
   );
 
-  const [absences] = await pool.query<any[]>(
+  const [absences] = await db.query<any[]>(
     `SELECT employee_id, start_date, end_date, type, reason, start_time, end_time
        FROM absences
       WHERE tenant_id = ?
@@ -347,7 +364,9 @@ export async function processPeriod(params: {
         ? dayByScheduleWeekday.get(`${employee.work_schedule_id}:${weekday}`)
         : undefined;
       const entries = entriesByEmployeeDate.get(`${employee.id}:${date}`) || [];
-      const rawWorkedMinutes = pairWorkedMinutes(entries);
+      if (params.historical && !entries.length &&
+          (!employee.active || (employee.admission_date && date < employee.admission_date)))
+        continue;
       const pointsText = entries
         .map(
           (entry) =>
@@ -450,7 +469,7 @@ export async function processPeriod(params: {
       overtimeMinutes = overtimeResult.overtimeMinutes;
       const timeBankMinutes = overtimeResult.timeBankMinutes;
 
-      await pool.query(
+      await db.query(
         `INSERT INTO daily_time_calculations
          (tenant_id, company_id, employee_id, work_date, status, status_label, points_text,
           expected_minutes, worked_minutes, break_deducted_minutes, excused_minutes, normal_minutes, overtime_minutes, late_minutes,

@@ -46,6 +46,18 @@ it("apura corretamente intervalo de saída e retorno no mesmo horário mesmo se 
 });
 
 const splitDay = { exit_1: "12:00:00", entry_2: "13:00:00" };
+it("desconta somente a parte do almoço dentro do período trabalhado", () => {
+  expect(adjustWorkedMinutesForScheduledBreak([
+    entry("CLOCK_IN", "2026-11-09 08:00:00"),
+    entry("CLOCK_OUT", "2026-11-09 12:20:00"),
+  ], splitDay, true)).toEqual({ workedMinutes: 240, deductedMinutes: 20 });
+});
+it("desconta o almoço quando a saída facial antiga foi rotulada como saída para intervalo", () => {
+  expect(adjustWorkedMinutesForScheduledBreak([
+    {...entry("CLOCK_IN", "2026-11-09 06:47:00"), source: "CONTROL_ID"},
+    {...entry("BREAK_OUT", "2026-11-09 17:23:00"), source: "CONTROL_ID"},
+  ], splitDay, true)).toEqual({workedMinutes: 576, deductedMinutes: 60});
+});
 it("desconta o intervalo previsto quando o funcionário habilitado possui apenas entrada e saída", () => {
   expect(adjustWorkedMinutesForScheduledBreak([
     entry("CLOCK_IN", "2026-11-09 06:47:00"),

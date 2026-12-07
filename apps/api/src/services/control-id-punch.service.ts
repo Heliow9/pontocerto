@@ -36,7 +36,7 @@ async function controlIdScheduleContext(db: any, event: any, employeeId: number)
   const early = Number(policies[0]?.schedule_early_margin_minutes ?? 120);
   const late = Number(policies[0]?.schedule_late_margin_minutes ?? 240);
   const [days] = await db.query(
-    `SELECT e.work_schedule_id,ws.name AS schedule_name,ws.active,d.weekday,d.is_day_off,
+    `SELECT e.work_schedule_id,e.auto_deduct_scheduled_break,ws.name AS schedule_name,ws.active,d.weekday,d.is_day_off,
             d.entry_1,d.exit_1,d.entry_2,d.exit_2
        FROM employees e
        LEFT JOIN work_schedules ws ON ws.id=e.work_schedule_id AND ws.tenant_id=e.tenant_id
@@ -62,7 +62,7 @@ async function controlIdScheduleContext(db: any, event: any, employeeId: number)
     start != null && end != null && chosen != null && chosen.relative >= start - early && chosen.relative <= end + late;
   const sequence =
     chosen?.day.entry_1 && chosen?.day.exit_1
-      ? chosen.day.entry_2 && chosen.day.exit_2
+      ? chosen.day.entry_2 && chosen.day.exit_2 && !Number(chosen.day.auto_deduct_scheduled_break)
         ? ["CLOCK_IN", "BREAK_OUT", "BREAK_IN", "CLOCK_OUT"]
         : ["CLOCK_IN", "CLOCK_OUT"]
       : [];
