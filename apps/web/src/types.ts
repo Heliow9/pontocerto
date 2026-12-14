@@ -39,6 +39,7 @@ export type Employee = {
   pis?: string | null;
   registration_number?: string | null;
   admission_date?: string | null;
+  birth_date?: string | null;
   ctps?: string | null;
   position_name?: string | null;
   base_salary?: number | null;

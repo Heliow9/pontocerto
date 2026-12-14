@@ -83,7 +83,7 @@ async function loadReport(tenantId: number, employeeId: number, start: string, e
     [employeeId, tenantId]
   );
   if (!employees[0]) return null;
-  const { base_salary: _baseSalary, ...employee } = employees[0];
+  const { base_salary: _baseSalary, birth_date: _birthDate, ...employee } = employees[0];
 
   const [scheduleDays] = employee.work_schedule_id
     ? await pool.query<any[]>(

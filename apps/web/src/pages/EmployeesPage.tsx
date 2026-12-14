@@ -28,6 +28,7 @@ const blank = {
   pis: "",
   registrationNumber: "",
   admissionDate: "",
+  birthDate: "",
   ctps: "",
   positionName: "",
   baseSalary: null as number | null,
@@ -163,6 +164,7 @@ export function EmployeesPage({
       pis: item.pis || "",
       registrationNumber: item.registration_number || "",
       admissionDate: item.admission_date?.slice(0, 10) || "",
+      birthDate: item.birth_date?.slice(0, 10) || "",
       ctps: item.ctps || "",
       positionName: item.position_name || "",
       baseSalary: item.base_salary ?? null,
@@ -196,6 +198,7 @@ export function EmployeesPage({
       const payload = {
         ...form,
         baseSalary: canEditBaseSalary ? form.baseSalary : undefined,
+        birthDate: canEditBaseSalary ? form.birthDate || null : undefined,
         companyId: Number(form.companyId),
         workScheduleId: form.workScheduleId
           ? Number(form.workScheduleId)
@@ -715,6 +718,16 @@ export function EmployeesPage({
                   ))}
                 </select>
               </label>
+              {canEditBaseSalary && (
+                <label>
+                  Data de nascimento
+                  <input type="date" min="1000-01-01"
+                    max={new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })}
+                    value={form.birthDate}
+                    onChange={(event) => setForm({ ...form, birthDate: event.target.value })}
+                  />
+                </label>
+              )}
               <label>
                 Cargo
                 <input
