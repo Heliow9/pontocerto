@@ -10,6 +10,7 @@ import { Employee } from "../types";
 import { Empty, PageHeader } from "../components/Ui";
 import { apiMessage, brDate, minutesToHHMM, monthRange } from "../utils";
 import { PayrollExportPanel } from "../components/PayrollExportPanel";
+import { MonthlyReportBatchDialog } from "../components/MonthlyReportBatchDialog";
 import { useAccess } from "../components/Access";
 import {
   canReprocessReport,
@@ -24,6 +25,7 @@ export function ReportsPage({
 }) {
   const range = monthRange();
   const { canManage, can } = useAccess();
+  const canExportBatch = can("reports.export");
   const canManageOvertime = can("overtime.manage");
   const [tab, setTab] = useState<"monthly" | "payroll">(
     canManage &&
@@ -37,6 +39,7 @@ export function ReportsPage({
     [end, setEnd] = useState(range.end),
     [report, setReport] = useState<any>(null),
     [loading, setLoading] = useState(false),
+    [showBatch, setShowBatch] = useState(false),
     [overrideBusy, setOverrideBusy] = useState("");
   const state = useLoadState();
   const loadEmployees = () =>
@@ -161,7 +164,7 @@ export function ReportsPage({
             onClick={() => setTab("monthly")}
           >
             Espelho mensal
-            <small>Consultar horas e baixar o PDF de um funcionário</small>
+            <small>Consultar horas e baixar espelhos individuais ou em lote</small>
           </button>
           <button
             className={tab === "payroll" ? "primary" : "secondary"}
@@ -230,12 +233,24 @@ export function ReportsPage({
           >
             Baixar PDF
           </button>
+          {canExportBatch && (
+            <button
+              className="secondary"
+              disabled={loading || !start || !end || start > end}
+              onClick={() => setShowBatch(true)}
+            >
+              Baixar PDF em lote
+            </button>
+          )}
           {report && canReprocessReport(canManage) && (
             <button className="secondary" onClick={preview} disabled={loading}>
               {loading ? "Reprocessando..." : "Reprocessar período"}
             </button>
           )}
         </div>
+        {showBatch && (
+          <MonthlyReportBatchDialog start={start} end={end} onClose={() => setShowBatch(false)} />
+        )}
         {overtimeNotice && <p className="muted" role="note">{overtimeNotice}</p>}
         {!report ? (
           <div className="panel">

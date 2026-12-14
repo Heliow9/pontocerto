@@ -1,6 +1,8 @@
 import { Router } from "express";
+import type { Readable } from "node:stream";
 import { z } from "zod";
 import PDFDocument from "pdfkit";
+import type { RowDataPacket } from "mysql2";
 import { pool } from "../db/pool.js";
 import { authMiddleware } from "../middlewares/auth.js";
 import { requireRole } from "../middlewares/require-role.js";
@@ -67,9 +69,7 @@ reportsRouter.delete("/overtime-override/:employeeId/:workDate",async(req,res)=>
   res.json({ok:true,message:"Hora extra restaurada neste dia."});
 });
 
-async function loadReport(tenantId: number, employeeId: number, start: string, end: string) {
-  await processPeriod({ tenantId, employeeId, start, end });
-
+async function loadReport(tenantId: number, employeeId: number, start: string, end: string, companyId?: number | null) {
   const [employees] = await pool.query<any[]>(
     `SELECT e.*, c.legal_name AS company_name, c.trade_name, c.cnpj,
             s.name AS schedule_name, ts.report_title, ts.report_footer,
@@ -79,8 +79,8 @@ async function loadReport(tenantId: number, employeeId: number, start: string, e
        LEFT JOIN work_schedules s ON s.id=e.work_schedule_id AND s.tenant_id=e.tenant_id
        LEFT JOIN tenant_settings ts ON ts.tenant_id=e.tenant_id
        LEFT JOIN company_profiles cp ON cp.company_id=c.id AND cp.tenant_id=c.tenant_id
-      WHERE e.id=? AND e.tenant_id=? LIMIT 1`,
-    [employeeId, tenantId]
+      WHERE e.id=? AND e.tenant_id=?${companyId ? " AND e.company_id=?" : ""} LIMIT 1`,
+    [employeeId, tenantId, ...(companyId ? [companyId] : [])]
   );
   if (!employees[0]) return null;
   const { base_salary: _baseSalary, birth_date: _birthDate, ...employee } = employees[0];
@@ -115,6 +115,7 @@ reportsRouter.get("/monthly-data/:employeeId", async (req, res) => {
   if (!isIsoDate(start) || !isIsoDate(end) || end < start) {
     return res.status(400).json({ message: "Período inválido." });
   }
+  await processPeriod({ tenantId: req.auth!.tenantId, employeeId, start, end });
   const data = await loadReport(req.auth!.tenantId, employeeId, start, end);
   if (!data) return res.status(404).json({ message: "Funcionário não encontrado." });
   res.json(data);
@@ -127,15 +128,109 @@ reportsRouter.get("/monthly/:employeeId", async (req, res) => {
   if (!isIsoDate(start) || !isIsoDate(end) || end < start) {
     return res.status(400).json({ message: "Use start e end no formato YYYY-MM-DD." });
   }
+  await processPeriod({ tenantId: req.auth!.tenantId, employeeId, start, end });
   const data = await loadReport(req.auth!.tenantId, employeeId, start, end);
   if (!data) return res.status(404).json({ message: "Funcionário não encontrado." });
-  const { employee, scheduleDays, days } = data;
 
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `inline; filename="espelho-ponto-${employeeId}-${start}-${end}.pdf"`);
 
-  const doc = new PDFDocument({ size: "A4", margin: 24, bufferPages: true });
+  const doc = new PDFDocument({ size: "A4", margin: 24 });
   doc.pipe(res);
+  renderMonthlyReport(doc, data, start, end);
+  doc.end();
+});
+
+interface BatchEmployee extends RowDataPacket {
+  id: number;
+  name: string;
+  registration_number: string | null;
+  company_name: string;
+}
+
+function batchEmployees(tenantId: number, companyId: number | null) {
+  return pool.query<BatchEmployee[]>(
+    `SELECT e.id, e.name, e.registration_number, c.legal_name AS company_name
+       FROM employees e
+       JOIN companies c ON c.tenant_id=e.tenant_id AND c.id=e.company_id
+      WHERE e.tenant_id=? AND e.active=1${companyId ? " AND e.company_id=?" : ""}
+      ORDER BY e.name, e.id`,
+    [tenantId, ...(companyId ? [companyId] : [])],
+  );
+}
+
+reportsRouter.get("/monthly-batch/export-options", async (req, res) => {
+  const { tenantId, companyId } = req.auth!;
+  const [employees] = await batchEmployees(tenantId, companyId);
+  res.json(employees);
+});
+
+const calendarDate = z.string().refine((value) => {
+  if (!isIsoDate(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+});
+const batchSchema = z.object({
+  start: calendarDate,
+  end: calendarDate,
+  employeeIds: z.array(z.number().int().safe().positive()).min(1),
+});
+
+reportsRouter.post("/monthly-batch/export", async (req, res) => {
+  const parsed = batchSchema.safeParse(req.body);
+  if (!parsed.success || parsed.data.end < parsed.data.start) {
+    return res.status(400).json({ message: "Informe um período válido e selecione pelo menos um funcionário." });
+  }
+  const { start, end } = parsed.data;
+  const duration = Date.parse(end) - Date.parse(start);
+  if (duration >= 366 * 86_400_000) {
+    return res.status(400).json({ message: "Selecione um período de até 366 dias para o PDF em lote." });
+  }
+  const { tenantId, companyId } = req.auth!;
+  const [employees] = await batchEmployees(tenantId, companyId);
+  const selectedIds = new Set(parsed.data.employeeIds);
+  const orderedIds = employees.map(({ id }) => Number(id)).filter((id) => selectedIds.has(id));
+  if (orderedIds.length !== selectedIds.size) {
+    return res.status(404).json({ message: "Um ou mais funcionários selecionados não estão disponíveis. Reabra a seleção e tente novamente." });
+  }
+
+  const doc = new PDFDocument({ size: "A4", margin: 24, autoFirstPage: false });
+  const stream = doc as unknown as Readable;
+  const chunks: Buffer[] = [];
+  const pdf = new Promise<Buffer>((resolve, reject) => {
+    stream.on("data", (chunk) => chunks.push(chunk));
+    stream.once("end", () => resolve(Buffer.concat(chunks)));
+    stream.once("error", reject);
+  });
+  void pdf.catch(() => {});
+  try {
+    for (let offset = 0; offset < orderedIds.length && !res.destroyed; offset += 50) {
+      const employeeIds = orderedIds.slice(offset, offset + 50);
+      await processPeriod({ tenantId, employeeIds, start, end });
+      for (const id of employeeIds) {
+        if (res.destroyed) return;
+        const report = await loadReport(tenantId, id, start, end, companyId);
+        if (!report) {
+          return res.status(404).json({ message: "Um funcionário saiu do seu escopo durante a emissão. Reabra a seleção e tente novamente." });
+        }
+        doc.addPage();
+        renderMonthlyReport(doc, report, start, end);
+      }
+    }
+    if (res.destroyed) return;
+    doc.end();
+    const contents = await pdf;
+    await writeAudit(req, "EXPORT", "monthly_reports", null, undefined, { start, end, employeeCount: orderedIds.length });
+    res.setHeader("Content-Disposition", `attachment; filename="espelhos-ponto-${start}-${end}.pdf"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.type("application/pdf").send(contents);
+  } finally {
+    if (!stream.readableEnded) stream.destroy();
+  }
+});
+
+function renderMonthlyReport(doc: PDFKit.PDFDocument, data: NonNullable<Awaited<ReturnType<typeof loadReport>>>, start: string, end: string) {
+  const { employee, scheduleDays, days } = data;
 
   const pageWidth = doc.page.width;
   const left = 24;
@@ -184,7 +279,7 @@ reportsRouter.get("/monthly/:employeeId", async (req, res) => {
   y = Math.max(y + 6, sy + 6);
 
   const headers = ["DATA", "STATUS", "PONTOS", "CH", "HT_NORMAIS", "EX_EN", "AT", "FA"];
-  const widths = [78, 88, 126, 45, 68, 52, 45, 45];
+  const widths = [76, 94, 120, 42, 67, 56, 46, 46];
   const rowHeight = 17;
 
   function tableHeader() {
@@ -199,10 +294,13 @@ reportsRouter.get("/monthly/:employeeId", async (req, res) => {
     y += rowHeight;
   }
 
-  function addPageIfNeeded() {
-    if (y <= 755) return;
+  function addPageIfNeeded(bottomSpace = rowHeight) {
+    if (y + bottomSpace <= doc.page.height - 24) return;
     doc.addPage();
-    y = 30;
+    header();
+    doc.fillColor("#111827").font("Helvetica-Bold").fontSize(8)
+      .text(`${employee.name} | ${ptDate(start)} a ${ptDate(end)}`, left, 72);
+    y = 90;
     tableHeader();
   }
 
@@ -242,13 +340,13 @@ reportsRouter.get("/monthly/:employeeId", async (req, res) => {
       else if ((i === 6 && d.late_minutes) || (i === 7 && d.absence_minutes)) doc.fillColor("#b91c1c");
       else doc.fillColor("#111827");
       doc.font(i === 1 && isSpecial ? "Helvetica-Bold" : "Helvetica").fontSize(6.5)
-        .text(String(values[i]), x + 2, y + 5, { width: widths[i] - 4, align: "center", ellipsis: true });
+        .text(String(values[i]), x + 2, y + 5, { width: widths[i] - 4, height: rowHeight - 5, align: "center", ellipsis: true });
       x += widths[i];
     }
     y += rowHeight;
   }
 
-  addPageIfNeeded();
+  addPageIfNeeded(122);
   y += 9;
   doc.fillColor("#111827").font("Helvetica-Bold").fontSize(7.4)
     .text(`AT - Atraso ${minutesToHHMM(-totalLate)}`, left, y)
@@ -271,5 +369,4 @@ reportsRouter.get("/monthly/:employeeId", async (req, res) => {
     `${footer} - emitido em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
     left, y, { width: right - left, align: "center" }
   );
-  doc.end();
-});
+}

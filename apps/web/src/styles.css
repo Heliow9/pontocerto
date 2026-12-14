@@ -648,6 +648,103 @@ tbody tr:hover {
   color: #4d6385;
   font-size: 11px;
 }
+.audit-list td > small,
+.audit-detail-grid small {
+  display: block;
+  margin-top: 4px;
+  color: #52677e;
+}
+.audit-list td:last-child {
+  white-space: nowrap;
+}
+.audit-detail {
+  display: grid;
+  gap: 20px;
+}
+.audit-detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.audit-detail h3 {
+  margin: 0 0 8px;
+}
+.audit-detail-header p {
+  margin: 0;
+  color: #52677e;
+}
+.audit-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.audit-detail-grid > div {
+  padding: 12px;
+  background: #f4f7fa;
+  border-radius: 10px;
+}
+.audit-detail-grid dt {
+  font-size: .82rem;
+  color: #52677e;
+}
+.audit-detail-grid dd {
+  margin: 4px 0 0;
+}
+.audit-detail td,
+.audit-detail-grid dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audit-detail .commercial-json {
+  max-width: 100%;
+  overflow: auto;
+}
+.monthly-batch {
+  display: grid;
+  gap: 12px;
+}
+.monthly-batch p {
+  margin: 0;
+}
+.monthly-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.monthly-batch-list {
+  max-height: min(38vh, 22rem);
+  overflow: auto;
+  border: 1px solid #dce5ed;
+  border-radius: 10px;
+}
+.monthly-batch-list p,
+.monthly-batch-list label {
+  padding: 10px 12px;
+}
+.monthly-batch-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.monthly-batch-list label + label {
+  border-top: 1px solid #e8eef3;
+}
+.monthly-batch-list label:hover {
+  background: #f4f8fa;
+}
+.monthly-batch-list input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+.monthly-batch-list small {
+  display: block;
+  margin-top: 3px;
+}
 .report-head {
   display: flex;
   justify-content: space-between;
