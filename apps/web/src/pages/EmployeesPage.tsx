@@ -11,6 +11,7 @@ import {
 import { AsyncForm } from "../components/AsyncForm";
 import { DataTable } from "../components/DataTable";
 import { MaskedInput } from "../components/MaskedInput";
+import { CurrencyInput } from "../components/CurrencyInput";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { Company, Employee, Schedule, WorkLocation } from "../types";
@@ -29,6 +30,7 @@ const blank = {
   admissionDate: "",
   ctps: "",
   positionName: "",
+  baseSalary: null as number | null,
   departmentName: "",
   groupId: null as number | null,
   workScheduleId: null as number | null,
@@ -47,6 +49,7 @@ export function EmployeesPage({
 }) {
   const { canManage, canAdjust, role } = useAccess();
   const editable = canManage;
+  const canEditBaseSalary = role === "TENANT_ADMIN" || role === "RH";
   const [groups, setGroups] = useState<EmployeeGroup[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [manageGroups, setManageGroups] = useState(false);
@@ -162,6 +165,7 @@ export function EmployeesPage({
       admissionDate: item.admission_date?.slice(0, 10) || "",
       ctps: item.ctps || "",
       positionName: item.position_name || "",
+      baseSalary: item.base_salary ?? null,
       departmentName: item.department_name || "",
       groupId: item.group_id || null,
       workScheduleId: item.work_schedule_id || null,
@@ -191,6 +195,7 @@ export function EmployeesPage({
     try {
       const payload = {
         ...form,
+        baseSalary: canEditBaseSalary ? form.baseSalary : undefined,
         companyId: Number(form.companyId),
         workScheduleId: form.workScheduleId
           ? Number(form.workScheduleId)
@@ -728,6 +733,18 @@ export function EmployeesPage({
                   }
                 />
               </label>
+              {canEditBaseSalary && (
+                <label>
+                  Salário-base (R$)
+                  <CurrencyInput
+                    min={0}
+                    max={9999999999.99}
+                    placeholder="Não informado"
+                    value={form.baseSalary}
+                    onChange={(baseSalary) => setForm({ ...form, baseSalary })}
+                  />
+                </label>
+              )}
 
               <label>
                 Grupo

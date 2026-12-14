@@ -16,8 +16,11 @@ employeesRouter.use(authMiddleware, requireRole("SUPER_ADMIN", "TENANT_ADMIN", "
 
 employeesRouter.use("/import", employeeImportRouter);
 
-const listSql = `SELECT e.id, e.company_id, e.name, e.cpf, e.pis, e.registration_number,
+const canManageBaseSalary = (role: string) => role === "TENANT_ADMIN" || role === "RH";
+
+const listSql = (includeBaseSalary: boolean) => `SELECT e.id, e.company_id, e.name, e.cpf, e.pis, e.registration_number,
                         e.admission_date, e.ctps, e.position_name, e.department_name,
+                        ${includeBaseSalary ? "e.base_salary," : ""}
                          e.group_id, g.name AS group_name, e.work_schedule_id, e.biometric_exempt, e.auto_deduct_scheduled_break, e.active,
                         c.legal_name AS company_name,
                         s.name AS schedule_name,
@@ -48,7 +51,7 @@ employeesRouter.get("/", async (req, res) => {
     params.push(`%${search}%`, `%${search}%`, `%${search}%`);
   }
   const [rows] = await pool.query<any[]>(
-    `${listSql} ${clauses.length ? "AND " + clauses.join(" AND ") : ""} ORDER BY e.name`,
+    `${listSql(canManageBaseSalary(req.auth!.role))} ${clauses.length ? "AND " + clauses.join(" AND ") : ""} ORDER BY e.name`,
     params
   );
   res.json(rows);
@@ -108,7 +111,10 @@ employeesRouter.get("/:id/locations", async (req, res) => {
 
 employeesRouter.get("/:id", async (req, res) => {
   const id = Number(req.params.id);
-  const [rows] = await pool.query<any[]>(`${listSql} AND e.id=? LIMIT 1`, [req.auth!.tenantId, id]);
+  const [rows] = await pool.query<any[]>(
+    `${listSql(canManageBaseSalary(req.auth!.role))} AND e.id=? LIMIT 1`,
+    [req.auth!.tenantId, id],
+  );
   if (!rows[0]) return res.status(404).json({ message: "Funcionário não encontrado." });
   res.json(rows[0]);
 });
@@ -123,6 +129,9 @@ const employeeSchema = z.object({
   admissionDate: z.string().optional().nullable(),
   ctps: z.string().optional().nullable(),
   positionName: z.string().optional().nullable(),
+  baseSalary: z.number().min(0).max(9999999999.99)
+    .refine(value => Number(value.toFixed(2)) === value, "Use até duas casas decimais.")
+    .nullable().optional(),
   departmentName: z.string().optional().nullable(),
   workScheduleId: z.number().int().positive().optional().nullable(),
   biometricExempt: z.boolean().optional().default(false),
@@ -170,6 +179,8 @@ employeesRouter.post(
     const parsed = employeeSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Dados inválidos.", issues: parsed.error.flatten() });
     const e = parsed.data;
+    if (e.baseSalary !== undefined && !canManageBaseSalary(req.auth!.role))
+      return res.status(403).json({ message: "Sem permissão para informar o salário-base." });
     const relationError = await validateRelations(req.auth!.tenantId, e.companyId, e.workScheduleId, e.groupId);
     if (relationError) return res.status(400).json({ message: relationError });
     const locationError = await validateLocations(req.auth!.tenantId, e.companyId, e.workLocationIds);
@@ -185,12 +196,12 @@ employeesRouter.post(
       const [result] = await conn.query<any>(
         `INSERT INTO employees
          (tenant_id, company_id, name, cpf, pis, registration_number, admission_date, ctps,
-           position_name, department_name, group_id, work_schedule_id, biometric_exempt, auto_deduct_scheduled_break, active, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${BRASILIA_NOW_SQL}, ${BRASILIA_NOW_SQL})`,
+           position_name, department_name, group_id, work_schedule_id, biometric_exempt, auto_deduct_scheduled_break, active, base_salary, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${BRASILIA_NOW_SQL}, ${BRASILIA_NOW_SQL})`,
         [
           req.auth!.tenantId, e.companyId, e.name, e.cpf || null, e.pis || null,
           e.registrationNumber || null, e.admissionDate || null, e.ctps || null,
-          e.positionName || null, e.departmentName || null, e.groupId || null, e.workScheduleId || null, e.biometricExempt ? 1 : 0, e.autoDeductScheduledBreak ? 1 : 0, e.active ? 1 : 0
+          e.positionName || null, e.departmentName || null, e.groupId || null, e.workScheduleId || null, e.biometricExempt ? 1 : 0, e.autoDeductScheduledBreak ? 1 : 0, e.active ? 1 : 0, e.baseSalary ?? null
         ]
       );
       const employeeId = Number(result.insertId);
@@ -236,6 +247,8 @@ employeesRouter.put(
     const parsed = employeeSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Dados inválidos." });
     const e = parsed.data;
+    if (e.baseSalary !== undefined && !canManageBaseSalary(req.auth!.role))
+      return res.status(403).json({ message: "Sem permissão para alterar o salário-base." });
     const relationError = await validateRelations(req.auth!.tenantId, e.companyId, e.workScheduleId, e.groupId);
     if (relationError) return res.status(400).json({ message: relationError });
     const locationError = await validateLocations(req.auth!.tenantId, e.companyId, e.workLocationIds);
@@ -259,17 +272,18 @@ employeesRouter.put(
       const autoDeductScheduledBreak = e.autoDeductScheduledBreak === undefined
         ? Boolean(current[0].auto_deduct_scheduled_break)
         : e.autoDeductScheduledBreak;
+      const baseSalary = e.baseSalary === undefined ? current[0].base_salary : e.baseSalary;
       if (e.active && !current[0].active) await checkEmployeeCapacity(req.auth!.tenantId, 1, conn);
       if (e.accessEmail && await employeeEmailTaken(e.accessEmail, req.auth!.tenantId, id, conn))
         throw Object.assign(new Error("E-mail já cadastrado. Escolha uma das sugestões disponíveis."), { status: 409, emailConflict: true });
       await conn.query(
         `UPDATE employees SET company_id=?, name=?, cpf=?, pis=?, registration_number=?, admission_date=?,
-          ctps=?, position_name=?, department_name=?, group_id=?, work_schedule_id=?, biometric_exempt=?, auto_deduct_scheduled_break=?, active=?, updated_at=${BRASILIA_NOW_SQL}
+          ctps=?, position_name=?, department_name=?, group_id=?, work_schedule_id=?, biometric_exempt=?, auto_deduct_scheduled_break=?, active=?, base_salary=?, updated_at=${BRASILIA_NOW_SQL}
           WHERE id=? AND tenant_id=?`,
         [
           e.companyId, e.name, e.cpf || null, e.pis || null, e.registrationNumber || null,
           e.admissionDate || null, e.ctps || null, e.positionName || null, e.departmentName || null, e.groupId || null,
-          e.workScheduleId || null, e.biometricExempt ? 1 : 0, autoDeductScheduledBreak ? 1 : 0, e.active ? 1 : 0, id, req.auth!.tenantId
+          e.workScheduleId || null, e.biometricExempt ? 1 : 0, autoDeductScheduledBreak ? 1 : 0, e.active ? 1 : 0, baseSalary, id, req.auth!.tenantId
         ]
       );
 

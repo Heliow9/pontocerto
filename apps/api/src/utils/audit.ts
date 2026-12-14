@@ -1,7 +1,7 @@
 import type { Request } from "express";
 import { pool } from "../db/pool.js";
 import { BRASILIA_NOW_SQL } from "./db-time.js";
-const secretPattern=/(password|senha|secret|token|jwt|authorization|smtp.*pass|pop3.*pass|credential|device.*secret|biometric.*image|face.*image)/i;
+const secretPattern=/(password|senha|secret|token|jwt|authorization|smtp.*pass|pop3.*pass|credential|device.*secret|biometric.*image|face.*image|base_?salary)/i;
 export function sanitizeAuditData(value:any):any{
   if(value==null)return value;
   if(Array.isArray(value))return value.map(sanitizeAuditData);

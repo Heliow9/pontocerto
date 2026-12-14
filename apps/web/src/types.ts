@@ -41,6 +41,7 @@ export type Employee = {
   admission_date?: string | null;
   ctps?: string | null;
   position_name?: string | null;
+  base_salary?: number | null;
   department_name?: string | null;
   group_id?: number | null;
   group_name?: string | null;
