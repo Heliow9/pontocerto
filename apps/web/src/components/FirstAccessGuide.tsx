@@ -2,28 +2,73 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "./Modal";
 
-const companySteps = [
+type GuideStep = {
+  page: string;
+  title: string;
+  description?: string;
+  instructions?: string[];
+  href: string;
+  linkLabel?: string;
+  requiresReportExport?: boolean;
+};
+
+const companySteps: GuideStep[] = [
   { page: "dashboard", title: "Veja quem ainda não bateu ponto", description: "Na Visão geral, abra Sem batida hoje para ver quem já deveria ter iniciado a jornada e ainda não registrou ponto.", href: "#dashboard" },
   { page: "employees", title: "Cadastre a data de nascimento", description: "Em Funcionários, abra um cadastro novo ou edite um existente. Preencha Data de nascimento e salve. O campo é opcional.", href: "#employees" },
   { page: "occurrences", title: "Registre uma justificativa", description: "Em Ocorrências, atestados e férias usam dias completos. Declarações usam uma data e um intervalo de horas. Informe uma observação para auditoria.", href: "#occurrences" },
   { page: "reports", title: "Confira o espelho mensal", description: "Em Relatórios, escolha o funcionário e o período. A coluna Abonadas mostra o tempo justificado. Quem tem acesso de alteração pode usar Reprocessar período.", href: "#reports" },
-  { page: "audit", title: "Acompanhe as alterações", description: "Em Auditoria de Usuários, veja quem fez a ação, quem foi afetado e os valores de antes e depois.", href: "#audit" },
+  {
+    page: "reports",
+    title: "Baixe os espelhos em lote",
+    href: "#reports",
+    linkLabel: "Abrir Relatórios",
+    requiresReportExport: true,
+    instructions: [
+      "Em Relatórios → Espelho mensal, informe o início e o fim do período.",
+      "Clique em Baixar PDF em lote.",
+      "Marque os funcionários que deseja incluir ou clique em Selecionar todos.",
+      "Clique em Gerar e baixar PDF para receber todos os espelhos selecionados em um único arquivo.",
+    ],
+  },
+  {
+    page: "audit",
+    title: "Consulte os detalhes da auditoria",
+    href: "#audit",
+    linkLabel: "Abrir Auditoria",
+    instructions: auditInstructions("Auditoria de Usuários", "o período"),
+  },
 ];
 
-const saasSteps = [
+function auditInstructions(screen: string, filters: string) {
+  return [
+    `Em ${screen}, filtre por ${filters} para localizar o registro.`,
+    "Clique em Ver detalhes na linha do registro.",
+    "No modal, confira quem fez a ação, quem foi afetado, o resultado e os valores de antes e depois, quando disponíveis.",
+  ];
+}
+
+const saasSteps: GuideStep[] = [
   { page: "finance-charges", title: "Acompanhe as cobranças", description: "Em Cobranças, use Dar baixa no boleto para registrar um recebimento confirmado por outro meio. Informe a data e a justificativa. O sistema consulta o banco e cancela o boleto antes da baixa.", href: "#saas/finance-charges" },
-  { page: "audit", title: "Consulte a auditoria", description: "Em Auditoria SaaS, filtre pelo período, cliente ou ação e abra os detalhes para conferir o registro.", href: "#saas/audit" },
+  {
+    page: "audit",
+    title: "Consulte os detalhes da auditoria",
+    href: "#saas/audit",
+    linkLabel: "Abrir Auditoria SaaS",
+    instructions: auditInstructions("Auditoria SaaS", "período, cliente ou ação"),
+  },
 ];
 
-export function FirstAccessGuide({ userId, role, allowedPages }: {
+export function FirstAccessGuide({ userId, role, allowedPages, canExportReports }: {
   userId: number;
   role: string;
   allowedPages?: string[];
+  canExportReports?: boolean;
 }) {
-  const key = `pc_first_access_2026_12_v2:${userId}`;
+  const key = `pc_first_access_2026_12_v3:${userId}`;
   const steps = role === "SUPER_ADMIN"
     ? saasSteps
     : companySteps.filter(step => allowedPages?.includes(step.page)
+      && (!step.requiresReportExport || canExportReports)
       && (step.page !== "employees" || ["TENANT_ADMIN", "RH"].includes(role)));
   const [index, setIndex] = useState<number | null>(null);
   const hasSteps = steps.length > 0;
@@ -53,9 +98,16 @@ export function FirstAccessGuide({ userId, role, allowedPages }: {
           <p className="muted">Passo {current + 1} de {steps.length}</p>
           <progress aria-label="Progresso do guia" value={current + 1} max={steps.length} />
           <h3>{step.title}</h3>
-          <p>{step.description}</p>
+          {step.description && <p>{step.description}</p>}
+          {step.instructions && <ol role="list">
+            {step.instructions.map((instruction, position) =>
+              <li key={instruction}><span aria-hidden="true">{position + 1}</span><p>{instruction}</p></li>,
+            )}
+          </ol>}
         </div>
-        <a className="secondary" href={step.href} onClick={close}>Abrir {step.page === "employees" ? "Funcionários" : "esta tela"}</a>
+        <a className="secondary" href={step.href} onClick={close}>
+          {step.linkLabel ?? (step.page === "employees" ? "Abrir Funcionários" : "Abrir esta tela")}
+        </a>
         <div className="form-actions">
           <button type="button" className="ghost" onClick={close}>Fechar guia</button>
           {current > 0 && <button type="button" className="secondary" onClick={() => setIndex(current - 1)}>Voltar</button>}

@@ -455,7 +455,15 @@ export function App() {
             />
             <span className="tenant-chip">{user.tenant_name}</span>
             <WorkspaceTools page={page} links={visible} />
-            <FirstAccessGuide key={user.id} userId={user.id} role={user.role} allowedPages={visible.map(link => link.id)} />
+            <FirstAccessGuide
+              key={user.id}
+              userId={user.id}
+              role={user.role}
+              allowedPages={visible
+                .filter(link => link.id !== "audit" || user.role !== "SUPERVISOR" || user.sensitivePermissions?.["audit.view"] === true)
+                .map(link => link.id)}
+              canExportReports={user.role !== "SUPERVISOR" || user.sensitivePermissions?.["reports.export"] === true}
+            />
             <span className="top-user">{user.name}</span>
           </header>
           <PwaNotice />
