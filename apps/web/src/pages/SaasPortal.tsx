@@ -46,7 +46,7 @@ const sections:Record<string,{label:string;icon:string;group:string}>={
 };
 const current=()=>location.hash.replace("#saas/","").split("?")[0];
 
-export default function SaasPortal({logout}:{logout:()=>void}){
+export default function SaasPortal({logout,firstAccessGuide}:{logout:()=>void;firstAccessGuide?:React.ReactNode}){
   const [page,setPage]=useState(sections[current()]?current():"overview"),[message,setMessage]=useState<{text:string;error:boolean}|null>(null),[navOpen,setNavOpen]=useState(false);
   useEffect(()=>{const change=()=>{setPage(sections[current()]?current():"overview");setMessage(null);setNavOpen(false);};window.addEventListener("hashchange",change);return()=>window.removeEventListener("hashchange",change);},[]);
   const groups=useMemo(()=>Array.from(new Set(Object.values(sections).map(s=>s.group))),[]);
@@ -60,7 +60,7 @@ export default function SaasPortal({logout}:{logout:()=>void}){
       <div className="commercial-sidebar-footer"><div className="commercial-admin-avatar">PC</div><div><strong>Administrador SaaS</strong><span>Ambiente global</span></div><button className="commercial-icon-btn" onClick={logout} aria-label="Sair"><Icon name="logout" size={18}/></button></div>
     </aside>
     <div className="commercial-workspace">
-      <header className="commercial-topbar"><button className="commercial-mobile-menu" onClick={()=>setNavOpen(!navOpen)} aria-label={navOpen?"Fechar menu":"Abrir menu"} aria-expanded={navOpen}><Icon name={navOpen?"close":"menu"} size={20}/></button><div><span className="commercial-eyebrow">Ponto Certo</span><strong>{title}</strong></div><div className="commercial-topbar-actions"><span className="commercial-role-chip">SUPER ADMIN</span><button className="commercial-logout" onClick={logout}><Icon name="logout" size={16}/>Sair</button></div></header>
+      <header className="commercial-topbar"><button className="commercial-mobile-menu" onClick={()=>setNavOpen(!navOpen)} aria-label={navOpen?"Fechar menu":"Abrir menu"} aria-expanded={navOpen}><Icon name={navOpen?"close":"menu"} size={20}/></button><div><span className="commercial-eyebrow">Ponto Certo</span><strong>{title}</strong></div><div className="commercial-topbar-actions">{firstAccessGuide}<span className="commercial-role-chip">SUPER ADMIN</span><button className="commercial-logout" onClick={logout}><Icon name="logout" size={16}/>Sair</button></div></header>
       {navOpen&&<button className="commercial-nav-backdrop" aria-label="Fechar menu" onClick={()=>setNavOpen(false)}/>} 
       <main className="commercial-main" id="main-content">
         {message&&<div className={`commercial-toast ${message.error?"error":"success"}`} role={message.error?"alert":"status"}>{message.text}</div>}

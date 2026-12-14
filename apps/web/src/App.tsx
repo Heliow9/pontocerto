@@ -11,6 +11,7 @@ import { Modal } from "./components/Modal";
 import { AccessProvider } from "./components/Access";
 import { Icon } from "./components/Icon";
 import { WorkspaceTools } from "./components/WorkspaceTools";
+import { FirstAccessGuide } from "./components/FirstAccessGuide";
 import { BillingBlockedPage } from "./pages/BillingBlockedPage";
 
 const SaasPortal = lazy(() => import("./pages/SaasPortal"));
@@ -363,7 +364,9 @@ export function App() {
         </button>
       </main>
     );
-  if (user.role === "SUPER_ADMIN") return <RouteErrorBoundary><Suspense fallback={<PageSkeleton/>}><SaasPortal logout={logout}/></Suspense></RouteErrorBoundary>;
+  if (user.role === "SUPER_ADMIN") return <RouteErrorBoundary><Suspense fallback={<PageSkeleton/>}>
+    <SaasPortal logout={logout} firstAccessGuide={<FirstAccessGuide key={user.id} userId={user.id} role={user.role} />}/>
+  </Suspense></RouteErrorBoundary>;
   const pages: Record<Page, React.ReactNode> = {
     team: <TeamPage/>,
     audit: <AuditPage/>,
@@ -452,6 +455,7 @@ export function App() {
             />
             <span className="tenant-chip">{user.tenant_name}</span>
             <WorkspaceTools page={page} links={visible} />
+            <FirstAccessGuide key={user.id} userId={user.id} role={user.role} allowedPages={visible.map(link => link.id)} />
             <span className="top-user">{user.name}</span>
           </header>
           <PwaNotice />
