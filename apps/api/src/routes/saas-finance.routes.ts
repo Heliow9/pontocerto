@@ -43,7 +43,17 @@ saasFinanceRouter.post("/charges/:id/issue",safe(async(req,res)=>res.json(await 
 saasFinanceRouter.post("/charges/:id/cancel",safe(async(req,res)=>{const chargeId=id(req.params.id);const d=z.object({reason:z.string().trim().min(2).max(100).optional()}).parse(req.body||{});const charge=await cancelCharge(chargeId,req.auth!.userId,d.reason||"SOLICITACAO_ADMIN");await writeAudit(req,"CANCEL","financial_charge",chargeId);res.json(charge);}));
 saasFinanceRouter.post("/charges/:id/reissue-adjusted",safe(async(req,res)=>{const chargeId=id(req.params.id);const before=await getCharge(chargeId);const d=z.object({discountType:z.enum(["NONE","PERCENT","FIXED"]),discountValue:z.coerce.number().min(0).default(0),dueDate:date.optional().nullable(),reason:z.string().trim().min(3).max(500),applyRecurringDiscount:z.boolean().optional().default(false)}).parse(req.body);const result=await reissueChargeWithAdjustment(chargeId,d,req.auth!.userId);await writeAudit(req,"REISSUE","financial_charge",chargeId,before,{replacementId:result.newCharge.id,discountType:d.discountType,discountValue:d.discountValue,dueDate:d.dueDate||before.due_date,reason:d.reason,applyRecurringDiscount:d.applyRecurringDiscount,issueError:result.issueError});res.json(result);}));
 saasFinanceRouter.post("/charges/:id/reconcile",safe(async(req,res)=>res.json(await reconcileCharge(id(req.params.id),req.auth!.userId))));
-saasFinanceRouter.post("/charges/:id/manual-payment",safe(async(req,res)=>{const chargeId=id(req.params.id);const d=z.object({paidAt:z.string().datetime().optional()}).parse(req.body||{});const charge=await recordManualPayment(chargeId,req.auth!.userId,d.paidAt);await writeAudit(req,"MANUAL_PAYMENT","financial_charge",chargeId);res.json(charge);}));
+saasFinanceRouter.post("/charges/:id/manual-payment", safe(async (req, res) => {
+  const chargeId = id(req.params.id);
+  const { paidOn, reason } = z.object({
+    paidOn: date,
+    reason: z.string().trim().min(3).max(500),
+  }).strict().parse(req.body);
+  const result = await recordManualPayment(chargeId, req.auth!.userId, paidOn, reason);
+  if (result.outcome === "manual") await writeAudit(req, "MANUAL_PAYMENT", "financial_charge", chargeId,
+    undefined, { paidOn, reason, providerCancellationConfirmed: true });
+  res.json(result);
+}));
 saasFinanceRouter.get("/charges/:id/deliveries",safe(async(req,res)=>res.json(await listChargeDeliveries(id(req.params.id)))));
 const resendChargeEmail=safe(async(req,res)=>{const chargeId=id(req.params.id);const d=z.object({to:z.string().email().optional(),cc:z.string().email().optional().nullable()}).parse(req.body||{});const delivery=await sendFinancialChargeEmail({chargeId,deliveryType:"MANUAL",actorUserId:req.auth!.userId,to:d.to,cc:d.cc});await writeAudit(req,"SEND_EMAIL","financial_charge",chargeId,undefined,{to:delivery.to,cc:delivery.cc,deliveryId:delivery.id});res.status(201).json(delivery);});
 saasFinanceRouter.post("/charges/:id/email",resendChargeEmail);

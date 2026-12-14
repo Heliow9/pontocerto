@@ -9,7 +9,7 @@ const companySteps = [
 ];
 
 const saasSteps = [
-  { page: "finance-charges", title: "Acompanhe as cobranças", description: "Em Cobranças, filtre pelo cliente ou pelo status e abra o histórico para acompanhar a emissão e o pagamento.", href: "#saas/finance-charges" },
+  { page: "finance-charges", title: "Acompanhe as cobranças", description: "Em Cobranças, use Dar baixa no boleto para registrar um recebimento confirmado por outro meio. Informe a data e a justificativa. O sistema consulta o banco e cancela o boleto antes da baixa.", href: "#saas/finance-charges" },
   { page: "audit", title: "Consulte a auditoria", description: "Em Auditoria SaaS, filtre pelo período, cliente ou ação e abra os detalhes para conferir o registro.", href: "#saas/audit" },
 ];
 

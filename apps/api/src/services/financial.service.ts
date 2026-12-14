@@ -16,6 +16,7 @@ import { getDefaultPaymentSelection, getProviderIssuePaymentTerms } from "./paym
 import { getPaymentProvider } from "./provider-registry.js";
 import type { PaymentMethodCode, PaymentProviderCode, ProviderChargeSnapshot } from "./payment-provider.types.js";
 import { ProviderHttpError } from "./provider-http.js";
+import { confirmBoletoCancellation } from "./manual-boleto-payment.js";
 import { billingProfileCompleteness, missingPayerFieldsForMethod, normalizeFinancialPayer, payerFromBillingProfile, payerFromCommercialCustomer, providerPayerFromSnapshot, type FinancialPayerInput, type FinancialPayerSnapshot } from "./financial-payer-core.js";
 import { advanceProductSubscriptionPeriod, getProductSubscription } from "./product-subscription.service.js";
 import { calculateFirstCycleProrata,canGenerateAutomaticCharge,effectiveSubscriptionPrice,resolveProductPaymentSelection } from "./product-subscription-core.js";
@@ -321,30 +322,63 @@ export async function reissueChargeWithAdjustment(chargeId:number,input:{discoun
   return{previousCharge:await getCharge(chargeId),newCharge:await getCharge(replacementId),issueError,resumed:false};
 }
 
-export async function recordManualPayment(chargeId:number,actorUserId:number,paidAt?:string){
-  const when=paidAt?new Date(paidAt):new Date();if(Number.isNaN(when.getTime()))throw financeError("Data de pagamento inválida.");
+export async function recordManualPayment(chargeId:number,actorUserId:number,paidOn:string,reason:string){
+  const when = new Date(`${paidOn}T12:00:00-03:00`);
+  if (Number.isNaN(when.getTime()) || when.toISOString().slice(0,10) !== paidOn || paidOn > todayInBrasilia())
+    throw financeError("Informe uma data de recebimento válida até hoje.");
   let syncSubscriptionId:number|null=null;
+  let providerPayment: ProviderChargeSnapshot | null = null;
+  let alreadyPaid = false;
   const conn=await pool.getConnection();
   try{
     await conn.beginTransaction();
     const [rows]=await conn.query<any[]>("SELECT * FROM financial_charges WHERE id=? FOR UPDATE",[chargeId]);
     const charge=rows[0];if(!charge)throw financeError("Cobrança não encontrada.",404,"CHARGE_NOT_FOUND");
-    if(charge.status==="PAID"){await conn.commit();return getCharge(chargeId);}
-    if(charge.status==="CANCELED")throw financeError("Cobrança cancelada não pode receber baixa manual.",409,"CANCELED_CHARGE");
-    const paymentId=`MANUAL:${chargeId}:${createHash("sha256").update(`${actorUserId}:${when.toISOString()}`).digest("hex").slice(0,24)}`;
-    await conn.query(`INSERT INTO financial_payments(charge_id,tenant_id,commercial_customer_id,product_subscription_id,provider,requested_payment_method,payment_method,provider_payment_id,amount,net_amount,paid_at,origin,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'MANUAL',?,${BRASILIA_NOW_SQL})`,[chargeId,charge.tenant_id,charge.commercial_customer_id||null,charge.product_subscription_id||null,charge.provider,charge.requested_payment_method,"MANUAL",paymentId,charge.amount,charge.amount,when,json({actorUserId})]);
-    await conn.query(`UPDATE financial_charges SET status='PAID',paid_at=?,failure_message=NULL,updated_at=${BRASILIA_NOW_SQL} WHERE id=?`,[when,chargeId]);
-    if(charge.product_subscription_id&&String(charge.type)==="MONTHLY"){
-      syncSubscriptionId=Number(charge.product_subscription_id);
-      await advanceProductSubscriptionPeriod(conn,syncSubscriptionId,String(charge.due_date));
+    if (charge.status === "PAID") {
+      alreadyPaid = true;
+    } else {
+      if (!["OPEN","OVERDUE"].includes(charge.status) || charge.replaced_by_charge_id ||
+          !charge.provider_charge_id || !["BOLETO","HYBRID"].includes(charge.requested_payment_method))
+        throw financeError("A baixa manual exige um boleto emitido, em aberto ou vencido.",409,"BOLETO_NOT_ELIGIBLE");
+      const {provider,method} = providerForCharge(charge);
+      const remote = await confirmBoletoCancellation(
+        charge.provider_charge_id,
+        async () => {
+          const externalReference = String(charge.provider_your_number || providerYourNumber(chargeId));
+          const snapshot = await provider.getCharge(charge.provider_charge_id, externalReference, method);
+          if (snapshot && validateProviderSnapshot({ localAmount: Number(charge.amount), externalReference, snapshot }).action === "HOLD")
+            throw financeError("Os dados retornados pelo provedor precisam de conferência.",409,"PROVIDER_PAYMENT_REVIEW");
+          return snapshot;
+        },
+        () => provider.cancel(charge.provider_charge_id, method),
+        provider.code === "CORA",
+      );
+      if (remote.status === "paid") {
+        providerPayment = remote.snapshot;
+      } else {
+        const paymentId=`MANUAL:${chargeId}:${createHash("sha256").update(`${actorUserId}:${when.toISOString()}`).digest("hex").slice(0,24)}`;
+        await conn.query(`INSERT INTO financial_payments(charge_id,tenant_id,commercial_customer_id,product_subscription_id,provider,requested_payment_method,payment_method,provider_payment_id,amount,net_amount,paid_at,origin,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'MANUAL',?,${BRASILIA_NOW_SQL})`,[chargeId,charge.tenant_id,charge.commercial_customer_id||null,charge.product_subscription_id||null,charge.provider,charge.requested_payment_method,"MANUAL",paymentId,charge.amount,charge.amount,when,json({actorUserId,reason,providerCancellationConfirmed:true})]);
+        await conn.query(`UPDATE financial_charges SET status='PAID',paid_at=?,failure_message=NULL,provider_payment_url=NULL,provider_pdf_url=NULL,barcode=NULL,digitable_line=NULL,pix_copy_paste=NULL,pix_qr_code=NULL,updated_at=${BRASILIA_NOW_SQL} WHERE id=?`,[when,chargeId]);
+        if(charge.product_subscription_id&&String(charge.type)==="MONTHLY"){
+          syncSubscriptionId=Number(charge.product_subscription_id);
+          await advanceProductSubscriptionPeriod(conn,syncSubscriptionId,String(charge.due_date));
+        }
+        await recordFinancialEvent({tenantId:charge.tenant_id==null?null:Number(charge.tenant_id),chargeId,productSubscriptionId:charge.product_subscription_id==null?null:Number(charge.product_subscription_id),eventType:"PAYMENT_CONFIRMED_MANUAL",actorUserId,details:{provider:charge.provider,amount:charge.amount,paidOn,reason,providerCancellationConfirmed:true}},conn);
+      }
     }
-    await recordFinancialEvent({tenantId:charge.tenant_id==null?null:Number(charge.tenant_id),chargeId,productSubscriptionId:charge.product_subscription_id==null?null:Number(charge.product_subscription_id),eventType:"PAYMENT_CONFIRMED_MANUAL",actorUserId,details:{provider:charge.provider,amount:charge.amount,paidAt:when.toISOString()}},conn);
     await conn.commit();
   }catch(error){await conn.rollback();throw error;}finally{conn.release();}
+  if (alreadyPaid) return {charge:await getCharge(chargeId), outcome:"already-paid"};
+  if (providerPayment) {
+    const result = await applyProviderDetails(chargeId, providerPayment, actorUserId);
+    if (!result.reconciled || result.charge.status !== "PAID")
+      throw financeError("O banco informou pagamento. Confira a reconciliação da cobrança.",409,"PROVIDER_PAYMENT_REVIEW");
+    return {charge:result.charge, outcome:"provider-paid"};
+  }
   if(syncSubscriptionId)await syncSubscriptionOperationalState(syncSubscriptionId,"PAYMENT_CONFIRMED_MANUAL").catch(error=>console.error("[movyo-sync] manual-payment",syncSubscriptionId,error instanceof Error?error.message:error));
   const paidCharge:any=await getCharge(chargeId);
   await notifyFinancialPaymentConfirmed({chargeId,amount:Number(paidCharge.amount),paymentMethod:"MANUAL",providerPaymentId:`MANUAL:${chargeId}`}).catch(error=>console.warn("[finance-push] manual-payment",chargeId,error instanceof Error?error.message:error));
-  return paidCharge;
+  return {charge:paidCharge, outcome:"manual"};
 }
 
 export async function getChargePdf(chargeId:number){const charge=await getCharge(chargeId);if(!charge.provider_charge_id)throw financeError("Cobrança ainda não foi emitida.",409,"CHARGE_NOT_ISSUED");const {provider,method}=providerForCharge(charge);if(!provider.getPdf)throw financeError("Este provedor não disponibiliza PDF de boleto para esta cobrança.",404,"PDF_UNAVAILABLE");return provider.getPdf(charge.provider_charge_id,method);}

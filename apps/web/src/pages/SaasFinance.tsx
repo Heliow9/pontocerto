@@ -45,6 +45,8 @@ export function SaasFinance({view}:{view:View}){
   const [emailCharge,setEmailCharge]=useState<any|null>(null);
   const [historyCharge,setHistoryCharge]=useState<any|null>(null);
   const [adjustCharge,setAdjustCharge]=useState<any|null>(null);
+  const [manualCharge,setManualCharge]=useState<any|null>(null);
+  const [paymentNotice,setPaymentNotice]=useState("");
   const [pushOpen,setPushOpen]=useState(false);
   const [busy,setBusy]=useState(false);
   const [filters,setFilters]=useState({tenantId:"",status:"",type:"",provider:"",paymentMethod:""});
@@ -88,11 +90,12 @@ export function SaasFinance({view}:{view:View}){
       <button className="ghost finance-notification-button" onClick={()=>setPushOpen(true)}>Notificações de pagamento</button>{view!=="logs"&&<button className="primary" onClick={()=>setCreateOpen(true)}>+ Nova cobrança</button>}
     </div></div>
     {error&&<div className="error-card" role="alert">{error}<button onClick={()=>load()}>Tentar novamente</button></div>}
+    {paymentNotice && <p role="status">{paymentNotice}</p>}
     {loading&&!dashboard&&rows.length===0?<div className="panel">Carregando financeiro…</div>:
       view==="dashboard"?<FinanceDashboard data={dashboard} tenants={tenants} onProfile={setProfileTenant}/>:
       view==="receipts"?<><ProviderFilters filters={filters} setFilters={setFilters} methodMode="confirmed"/><Receipts rows={rows}/></>:
       view==="logs"?<><ProviderFilters filters={filters} setFilters={setFilters} hideMethod/><Logs rows={rows}/></>:
-      <Charges rows={rows} tenants={tenants} filters={filters} setFilters={setFilters} onAction={chargeAction} onProfile={setProfileTenant} onEmail={setEmailCharge} onHistory={setHistoryCharge} onAdjust={setAdjustCharge} busy={busy}/>
+      <Charges rows={rows} tenants={tenants} filters={filters} setFilters={setFilters} onAction={chargeAction} onProfile={setProfileTenant} onEmail={setEmailCharge} onHistory={setHistoryCharge} onAdjust={setAdjustCharge} onManualPayment={setManualCharge} busy={busy}/>
     }
     {createOpen&&<CreateCharge tenants={tenants} onClose={()=>setCreateOpen(false)} onDone={async()=>{setCreateOpen(false);await load();}} onEditProfile={(tenantId)=>{setCreateOpen(false);setProfileTenant(tenantId);}}/>}
     {profileTenant&&<BillingProfile tenantId={profileTenant} onClose={()=>setProfileTenant(null)} onDone={load}/>} 
@@ -100,6 +103,14 @@ export function SaasFinance({view}:{view:View}){
     {historyCharge&&<DeliveryHistoryModal charge={historyCharge} onClose={()=>setHistoryCharge(null)}/>}
     {adjustCharge&&<ChargeAdjustmentModal charge={adjustCharge} onClose={()=>setAdjustCharge(null)} onDone={async()=>{setAdjustCharge(null);await load();}} onRefresh={load}/>} 
     {pushOpen&&<FinancePushModal onClose={()=>setPushOpen(false)}/>}
+    {manualCharge && <ManualBoletoPaymentModal charge={manualCharge} onClose={() => setManualCharge(null)}
+      onDone={async outcome => {
+        setManualCharge(null);
+        setPaymentNotice(outcome === "manual" ? "Boleto cancelado no banco e recebimento registrado."
+          : outcome === "provider-paid" ? "Pagamento já confirmado pelo banco e conciliado no PontoCerto."
+          : "Esta cobrança já está paga.");
+        await load();
+      }}/>}
   </>;
 }
 
@@ -113,7 +124,7 @@ function FinanceDashboard({data,tenants,onProfile}:{data:any;tenants:any[];onPro
   return <><section className="commercial-metrics finance-metrics">{cards.map(([l,v,t])=><article className={`commercial-metric metric-${t}`} key={String(l)}><div><p>{l}</p><strong>{v}</strong></div></article>)}</section><div className="commercial-grid-2"><section className="panel table-panel"><div className="commercial-section-head"><div><h2>Recebimentos recentes</h2><p>Últimas confirmações financeiras.</p></div></div><Receipts rows={data.recentReceipts||[]} compact/></section><section className="panel"><div className="commercial-section-head"><div><h2>Recebido por provedor</h2><p>Resumo do mês atual, incluindo tarifas quando informadas.</p></div></div><div className="commercial-summary-list">{(data.byProvider||[]).map((x:any)=><div key={x.provider}><span>{providerLabels[x.provider]||x.provider}<small>Tarifas {money(x.fees)} · líquido {money(x.net)}</small></span><strong>{money(x.received)}</strong></div>)}{!(data.byProvider||[]).length&&<Empty>Nenhum recebimento no mês.</Empty>}</div></section></div><section className="panel"><div className="commercial-section-head"><div><h2>Clientes com atenção</h2><p>Visão unificada de Ponto Certo, Movyo e demais produtos.</p></div></div><div className="finance-attention-list">{(data.attention||[]).map((item:any)=><button key={item.chargeId} onClick={()=>item.tenantId&&onProfile(Number(item.tenantId))}><span><strong>{item.name}</strong><small>{item.productName?`${item.productName} · `:""}vencimento {brDate(item.dueDate)}</small></span><span><b>{money(item.amount)}</b><small>{item.blocking?"Bloqueado":"Em atraso"}</small></span></button>)}{!(data.attention||[]).length&&<Empty>Nenhum cliente inadimplente.</Empty>}</div></section></>;
 }
 
-function Charges({rows,tenants,filters,setFilters,onAction,onProfile,onEmail,onHistory,onAdjust,busy}:{rows:any[];tenants:any[];filters:any;setFilters:(x:any)=>void;onAction:(id:number,a:any)=>void;onProfile:(id:number)=>void;onEmail:(c:any)=>void;onHistory:(c:any)=>void;onAdjust:(c:any)=>void;busy:boolean}){
+function Charges({rows,tenants,filters,setFilters,onAction,onProfile,onEmail,onHistory,onAdjust,onManualPayment,busy}:{rows:any[];tenants:any[];filters:any;setFilters:(x:any)=>void;onAction:(id:number,a:any)=>void;onProfile:(id:number)=>void;onEmail:(c:any)=>void;onHistory:(c:any)=>void;onAdjust:(c:any)=>void;onManualPayment:(c:any)=>void;busy:boolean}){
   const [quickView,setQuickView]=useState<"ACTIVE"|"ATTENTION"|"PAID"|"CANCELED"|"ALL">("ACTIVE");
   const [search,setSearch]=useState("");
   const summary=useMemo(()=>rows.reduce((acc,c)=>{
@@ -167,7 +178,7 @@ function Charges({rows,tenants,filters,setFilters,onAction,onProfile,onEmail,onH
     <div className="panel table-panel finance-list-panel"><div className="table-wrap"><table className="finance-table finance-responsive-table"><thead><tr><th>Pagador / cobrança</th><th>Tipo</th><th>Provedor / método</th><th>Valor</th><th>Vencimento</th><th>Status</th><th>Ações</th></tr></thead><tbody>{visibleRows.map(c=>{
       const canSend=Boolean(c.provider_charge_id||c.provider_payment_url||c.provider_pdf_url||c.digitable_line||c.pix_copy_paste);
       const rowClass=`finance-charge-row charge-${String(c.status||"").toLowerCase()}`;
-      return <tr key={c.id} className={rowClass}><td data-label="Pagador" className="finance-primary"><strong>{c.payer_name||c.commercial_customer_name||c.tenant_name||"Pagador não identificado"}</strong><small>{c.payer_source==="EXTERNAL"?"Pagador avulso":c.product_subscription_id?`${c.commercial_customer_name||"Cliente comercial"}${c.product_name?` · ${c.product_name}`:""}`:c.tenant_name||"Cliente SaaS"} · {c.payer_document?formatCpfCnpj(c.payer_document):"sem documento"}</small><small>{c.description}</small></td><td data-label="Tipo"><strong>{typeLabel[c.type]||c.type}</strong></td><td data-label="Provedor"><strong>{providerLabels[c.provider]||c.provider}</strong><small>{methodLabel[c.requested_payment_method]||c.requested_payment_method||"—"}</small></td><td data-label="Valor"><strong>{money(c.amount)}</strong>{Number(c.discount_amount||0)>0&&<small>Desconto pontual {money(c.discount_amount)}</small>}{c.reissued_from_charge_id&&<small>Reemitida da #{c.reissued_from_charge_id}</small>}</td><td data-label="Vencimento"><strong>{brDate(c.due_date)}</strong></td><td data-label="Status"><Badge tone={statusTone(c.status) as any}>{statusLabel[c.status]||c.status}</Badge>{c.has_active_exception&&<small className="finance-exception">Liberação ativa</small>}{c.last_delivery_status&&<small>E-mail: {c.last_delivery_status}</small>}{c.status==="FAILED"&&c.failure_message&&<small className="finance-error-detail" role="alert">{c.failure_message}</small>}</td><td data-label="Ações" className="finance-actions-cell"><div className="finance-actions">{c.tenant_id&&<button className="ghost" onClick={()=>onProfile(Number(c.tenant_id))}>Cliente</button>}{["DRAFT","FAILED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"issue")}>Emitir</button>}{["ISSUING","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"reconcile")}>Reconciliar</button>}{c.provider_payment_url&&<a className="ghost" href={c.provider_payment_url} target="_blank" rel="noreferrer">Pagamento</a>}{c.provider_pdf_url&&c.provider!=="MERCADO_PAGO"&&<button className="ghost" onClick={()=>download(`/saas/finance/charges/${c.id}/pdf`,`boleto-${c.id}.pdf`)}>Boleto</button>}{canSend&&<button className="ghost" onClick={()=>onEmail(c)}>Reenviar por e-mail</button>}<button className="ghost" onClick={()=>onHistory(c)}>Histórico</button>{["DRAFT","FAILED","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="ghost" disabled={busy} onClick={()=>onAdjust(c)}>Ajustar / reemitir</button>}{!["PAID","CANCELED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="danger" disabled={busy} onClick={()=>onAction(c.id,"cancel")}>Cancelar</button>}</div></td></tr>;
+      return <tr key={c.id} className={rowClass}><td data-label="Pagador" className="finance-primary"><strong>{c.payer_name||c.commercial_customer_name||c.tenant_name||"Pagador não identificado"}</strong><small>{c.payer_source==="EXTERNAL"?"Pagador avulso":c.product_subscription_id?`${c.commercial_customer_name||"Cliente comercial"}${c.product_name?` · ${c.product_name}`:""}`:c.tenant_name||"Cliente SaaS"} · {c.payer_document?formatCpfCnpj(c.payer_document):"sem documento"}</small><small>{c.description}</small></td><td data-label="Tipo"><strong>{typeLabel[c.type]||c.type}</strong></td><td data-label="Provedor"><strong>{providerLabels[c.provider]||c.provider}</strong><small>{methodLabel[c.requested_payment_method]||c.requested_payment_method||"—"}</small></td><td data-label="Valor"><strong>{money(c.amount)}</strong>{Number(c.discount_amount||0)>0&&<small>Desconto pontual {money(c.discount_amount)}</small>}{c.reissued_from_charge_id&&<small>Reemitida da #{c.reissued_from_charge_id}</small>}</td><td data-label="Vencimento"><strong>{brDate(c.due_date)}</strong></td><td data-label="Status"><Badge tone={statusTone(c.status) as any}>{statusLabel[c.status]||c.status}</Badge>{c.has_active_exception&&<small className="finance-exception">Liberação ativa</small>}{c.last_delivery_status&&<small>E-mail: {c.last_delivery_status}</small>}{c.status==="FAILED"&&c.failure_message&&<small className="finance-error-detail" role="alert">{c.failure_message}</small>}</td><td data-label="Ações" className="finance-actions-cell"><div className="finance-actions">{c.tenant_id&&<button className="ghost" onClick={()=>onProfile(Number(c.tenant_id))}>Cliente</button>}{["DRAFT","FAILED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"issue")}>Emitir</button>}{["ISSUING","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"reconcile")}>Reconciliar</button>}{c.provider_payment_url&&<a className="ghost" href={c.provider_payment_url} target="_blank" rel="noreferrer">Pagamento</a>}{c.provider_pdf_url&&c.provider!=="MERCADO_PAGO"&&<button className="ghost" onClick={()=>download(`/saas/finance/charges/${c.id}/pdf`,`boleto-${c.id}.pdf`)}>Boleto</button>}{canSend&&<button className="ghost" onClick={()=>onEmail(c)}>Reenviar por e-mail</button>}<button className="ghost" onClick={()=>onHistory(c)}>Histórico</button>{["OPEN","OVERDUE"].includes(c.status) && ["BOLETO","HYBRID"].includes(c.requested_payment_method) && ["CORA","EFI","MERCADO_PAGO"].includes(c.provider) && c.provider_charge_id && !c.replaced_by_charge_id && <button className="secondary" disabled={busy} onClick={() => onManualPayment(c)}>Dar baixa no boleto</button>}{["DRAFT","FAILED","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="ghost" disabled={busy} onClick={()=>onAdjust(c)}>Ajustar / reemitir</button>}{!["PAID","CANCELED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="danger" disabled={busy} onClick={()=>onAction(c.id,"cancel")}>Cancelar</button>}</div></td></tr>;
     })}{visibleRows.length===0&&<tr className="finance-empty-row"><td colSpan={7}><Empty>Nenhuma cobrança encontrada para esta visão.</Empty></td></tr>}</tbody></table></div></div></>;
 }
 
@@ -315,6 +326,48 @@ function ChargeAdjustmentModal({charge,onClose,onDone,onRefresh}:{charge:any;onC
   const minimumAmountError=coraMinimumAmountError(charge.provider,charge.requested_payment_method,next);
   async function submit(e:React.FormEvent){e.preventDefault();if(minimumAmountError){setError(minimumAmountError);return;}if(!confirm(`A cobrança #${charge.id} será cancelada no provedor e substituída por uma nova cobrança de ${money(next)}. Continuar?`))return;setBusy(true);setError('');try{const {data}=await api.post(`/saas/finance/charges/${charge.id}/reissue-adjusted`,{discountType:form.discountType,discountValue:Number(form.discountValue||0),dueDate:form.dueDate,reason:form.reason,applyRecurringDiscount:Boolean(form.applyRecurringDiscount)});if(data.issueError){setCompleted(true);setError(`A cobrança anterior foi cancelada e a nova #${data.newCharge?.id} foi criada, mas a emissão precisa de atenção: ${data.issueError}`);await onRefresh();return;}await onDone();}catch(e){setError(apiMessage(e));await onRefresh().catch(()=>undefined);}finally{setBusy(false);}}
   return <Modal title={`Ajustar / reemitir cobrança #${charge.id}`} onClose={onClose} wide><form className="commercial-form" onSubmit={submit}><div className="commercial-settings-intro">Use esta ação para conceder desconto apenas nesta cobrança ou alterar seu vencimento. O boleto/BolePix atual será cancelado no provedor e uma nova cobrança será emitida. A cobrança anterior permanece no histórico para auditoria.</div><div className="commercial-form-grid"><label>Valor atual<input value={money(base)} disabled/></label><label>Tipo de desconto<select value={form.discountType} onChange={e=>setForm({...form,discountType:e.target.value,discountValue:0,applyRecurringDiscount:false})}><option value="NONE">Sem desconto · apenas reemitir</option><option value="PERCENT">Percentual (%)</option><option value="FIXED">Valor fixo (R$)</option></select></label>{form.discountType==='PERCENT'&&<label>Desconto (%)<input type="number" min="0.01" max="99.99" step="0.01" value={form.discountValue} onChange={e=>setForm({...form,discountValue:Number(e.target.value)})}/></label>}{form.discountType==='FIXED'&&<label>Desconto (R$)<CurrencyInput min={0.01} value={form.discountValue} onChange={discountValue=>setForm({...form,discountValue})}/></label>}<label>Novo vencimento<input type="date" min={today()} required value={form.dueDate} onChange={e=>setForm({...form,dueDate:e.target.value})}/></label><label>Desconto calculado<input value={money(discount)} disabled/></label><label>Novo valor<input value={money(next)} disabled/></label>{charge.product_subscription_id&&form.discountType==='PERCENT'&&<label className="finance-check span-2"><input type="checkbox" checked={form.applyRecurringDiscount} onChange={e=>setForm({...form,applyRecurringDiscount:e.target.checked})}/> Aplicar este percentual também às próximas mensalidades da assinatura</label>}<label className="span-2">Motivo / justificativa<textarea rows={3} minLength={3} maxLength={500} required value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})} placeholder="Ex.: desconto comercial excepcional autorizado"/></label></div>{minimumAmountError&&<div className="finance-validation-warning" role="alert"><strong>Valor abaixo do mínimo da Cora.</strong><span>{minimumAmountError}</span></div>}{error&&<p className="error" role="alert">{error}</p>}<div className="form-actions"><button type="button" className="ghost" onClick={onClose}>{completed?'Fechar':'Cancelar'}</button>{!completed&&<button className="primary" disabled={busy||form.reason.trim().length<3||!form.dueDate||next<=0||Boolean(minimumAmountError)||(form.discountType!=='NONE'&&value<=0)}>{busy?'Cancelando e reemitindo…':'Confirmar e reemitir'}</button>}</div></form></Modal>;
+}
+
+function ManualBoletoPaymentModal({ charge, onClose, onDone }: {
+  charge: any;
+  onClose: () => void;
+  onDone: (outcome: string) => Promise<void>;
+}) {
+  const [paidOn, setPaidOn] = useState(today);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy || !paidOn || reason.trim().length < 3) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await api.post(`/saas/finance/charges/${charge.id}/manual-payment`, { paidOn, reason: reason.trim() });
+      await onDone(data.outcome);
+    } catch (error) {
+      setError(apiMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Modal title={`Dar baixa no boleto #${charge.id}`} onClose={onClose}>
+    <form className="commercial-form" onSubmit={submit} aria-busy={busy}>
+      <p><strong>{charge.payer_name || charge.tenant_name || charge.description}</strong> · {money(charge.amount)}</p>
+      <p>Use esta opção após confirmar o recebimento por outro meio. O sistema cancela o boleto no banco antes de registrar a baixa pelo valor integral.</p>
+      <label>Data do recebimento<input type="date" required max={today()} value={paidOn} disabled={busy} onChange={event => setPaidOn(event.target.value)}/></label>
+      <label>Justificativa<textarea required minLength={3} maxLength={500} rows={3} value={reason} disabled={busy} onChange={event => setReason(event.target.value)}/></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button type="button" className="ghost" disabled={busy} onClick={onClose}>Voltar</button>
+        <button className="primary" disabled={busy || !paidOn || reason.trim().length < 3}>
+          {busy ? "Consultando o banco…" : "Cancelar boleto e registrar baixa"}
+        </button>
+      </div>
+    </form>
+  </Modal>;
 }
 
 function FinancePushModal({onClose}:{onClose:()=>void}){
