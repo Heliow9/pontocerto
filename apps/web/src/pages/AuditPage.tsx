@@ -4,7 +4,7 @@ import {Icon} from "../components/Icon";
 import {Modal} from "../components/Modal";
 import {Field,ResourceState,useResource,download} from "./CommercialUi";
 import {apiMessage,brDateTime} from "../utils";
-import {auditChanges,auditLabel,auditObject,auditValue} from "../audit-display";
+import {auditArea,auditChanges,auditExecutionDetails,auditLabel,auditObject,auditValue} from "../audit-display";
 
 type AuditRow = {
   id: number;
@@ -41,6 +41,10 @@ function auditResult(row: AuditRow) {
   return <span className={`commercial-status status-${row.result.toLowerCase()}`}>
     {row.result === "SUCCESS" ? "Sucesso" : "Erro / negado"}
   </span>;
+}
+
+function auditModule(row: AuditRow) {
+  return row.module ? auditLabel(row.module) : auditArea(auditObject(row.details).path) ?? "—";
 }
 
 export function AuditPage({global=false}:{global?:boolean}){
@@ -80,7 +84,7 @@ export function AuditPage({global=false}:{global?:boolean}){
                   {row.affected_name && <strong>{row.affected_name}</strong>}
                   <small>{auditTarget(row)}</small>
                 </td>
-                <td><strong>{auditLabel(row.action)}</strong><small>{auditLabel(row.module)}</small></td>
+                <td><strong>{auditLabel(row.action)}</strong><small>{auditModule(row)}</small></td>
                 <td>{auditResult(row)}</td>
                 <td><button type="button" className="secondary" onClick={() => setSelected(row)}>Ver detalhes</button></td>
               </tr>
@@ -96,13 +100,13 @@ export function AuditPage({global=false}:{global?:boolean}){
 }
 function AuditDetails({row, onClose}: {row: AuditRow; onClose: () => void}) {
   const changes = auditChanges(row.before_data, row.after_data);
-  const details = Object.entries(auditObject(row.details));
+  const details = auditExecutionDetails(row.details);
   return <Modal title="Detalhes da auditoria" wide protectChanges={false} onClose={onClose}>
     <div className="audit-detail">
     <header className="audit-detail-header">
       <div>
         <h3>{auditLabel(row.action)}</h3>
-        <p>{brDateTime(row.created_at)} · {auditLabel(row.module)}</p>
+        <p>{brDateTime(row.created_at)} · {auditModule(row)}</p>
       </div>
       {auditResult(row)}
     </header>
@@ -134,8 +138,8 @@ function AuditDetails({row, onClose}: {row: AuditRow; onClose: () => void}) {
     </section>
     {details.length > 0 && <section aria-label="Informações da execução">
       <h3>Informações da execução</h3>
-      <dl className="audit-detail-grid">{details.map(([key, value]) => (
-        <div key={key}><dt>{auditLabel(key)}</dt><dd>{auditValue(value, key)}</dd></div>
+      <dl className="audit-detail-grid">{details.map(({ key, label, value }) => (
+        <div key={key}><dt>{label}</dt><dd>{value}</dd></div>
       ))}</dl>
     </section>}
     <details><summary>Dados técnicos</summary>
