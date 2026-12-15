@@ -11,7 +11,7 @@ export const permissionsSchema = z.object(Object.fromEntries(permissionModules.m
 export type Permissions = z.infer<typeof permissionsSchema>;
 export const denyAllSupervisorPermissions = Object.fromEntries(permissionModules.map(name => [name,"none"])) as Permissions;
 export const defaultSupervisorPermissions = denyAllSupervisorPermissions;
-export const sensitivePermissionNames=["whatsapp.manage","overtime.manage","reports.export","points.adjust","adjustments.approve","audit.view"] as const;
+export const sensitivePermissionNames=["whatsapp.manage","overtime.manage","reports.export","points.adjust","adjustments.approve","audit.view","employees.privateData"] as const;
 export type SensitivePermission=typeof sensitivePermissionNames[number];
 export type SensitivePermissions=Partial<Record<SensitivePermission,boolean>>;
 export const sensitivePermissionsSchema=z.object(Object.fromEntries(sensitivePermissionNames.map(name=>[name,z.boolean()])) as Record<SensitivePermission,z.ZodBoolean>).partial();

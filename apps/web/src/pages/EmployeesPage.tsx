@@ -45,12 +45,13 @@ const blank = {
 
 export function EmployeesPage({
   notify,
+  companyId,
 }: {
   notify: (m: string, t?: "ok" | "error") => void;
+  companyId?: number | null;
 }) {
-  const { canManage, canAdjust, role } = useAccess();
+  const { canManage, canAdjust, role, can } = useAccess();
   const editable = canManage;
-  const canEditBaseSalary = role === "TENANT_ADMIN" || role === "RH";
   const [groups, setGroups] = useState<EmployeeGroup[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [manageGroups, setManageGroups] = useState(false);
@@ -72,6 +73,11 @@ export function EmployeesPage({
     undefined,
   );
   const [form, setForm] = useState<any>(blank);
+  const canEditPrivateData = editable && (
+    role !== "SUPERVISOR" || (can("employees.privateData") &&
+      (!companyId || (Number(form.companyId) === Number(companyId) &&
+        (!editing || Number(editing.company_id) === Number(companyId)))))
+  );
 
   const [emailSuggestions, setEmailSuggestions] = useState<string[]>([]);
   const [emailSuggestionError, setEmailSuggestionError] = useState("");
@@ -144,15 +150,19 @@ export function EmployeesPage({
       });
       return;
     }
-    let assigned: number[] = [];
+    let assigned: number[];
     try {
-      const { data } = await api.get(`/employees/${item.id}/locations`);
+      const [{ data: current }, { data: employeeLocations }] = await Promise.all([
+        api.get<Employee>(`/employees/${item.id}`),
+        api.get(`/employees/${item.id}/locations`),
+      ]);
       if (request !== editRequest.current) return;
-      assigned = data.map((x: any) => Number(x.id));
+      item = current;
+      assigned = employeeLocations.map((location: { id: number }) => Number(location.id));
     } catch {
       if (request !== editRequest.current) return;
       setFormError(
-        "Não foi possível carregar os locais autorizados. Feche e tente editar novamente; nenhum vínculo foi alterado.",
+        "Não foi possível carregar o cadastro e os locais autorizados. Feche e tente editar novamente.",
       );
       setFormLoading(false);
       return;
@@ -197,8 +207,8 @@ export function EmployeesPage({
     try {
       const payload = {
         ...form,
-        baseSalary: canEditBaseSalary ? form.baseSalary : undefined,
-        birthDate: canEditBaseSalary ? form.birthDate || null : undefined,
+        baseSalary: canEditPrivateData ? form.baseSalary : undefined,
+        birthDate: canEditPrivateData ? form.birthDate || null : undefined,
         companyId: Number(form.companyId),
         workScheduleId: form.workScheduleId
           ? Number(form.workScheduleId)
@@ -718,7 +728,7 @@ export function EmployeesPage({
                   ))}
                 </select>
               </label>
-              {canEditBaseSalary && (
+              {canEditPrivateData && (
                 <label>
                   Data de nascimento
                   <input type="date" min="1000-01-01"
@@ -746,7 +756,7 @@ export function EmployeesPage({
                   }
                 />
               </label>
-              {canEditBaseSalary && (
+              {canEditPrivateData && (
                 <label>
                   Salário-base (R$)
                   <CurrencyInput

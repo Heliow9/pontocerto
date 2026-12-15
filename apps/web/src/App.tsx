@@ -373,7 +373,7 @@ export function App() {
     password: <PasswordPage />,
     dashboard: <DashboardPage />,
     companies: <CompaniesPage notify={notify} />,
-    employees: <EmployeesPage notify={notify} />,
+    employees: <EmployeesPage notify={notify} companyId={user.company_id} />,
     schedules: <SchedulesPage notify={notify} />,
     locations: <LocationsPage notify={notify} />,
     points: <PointsPage notify={notify} />,

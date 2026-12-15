@@ -33,6 +33,7 @@ export function requireRole(...roles: string[]) {
         const permissionMethod = req.baseUrl === "/reports" && req.path === "/monthly-batch/export" && req.method === "POST" ? "GET" : req.method;
         const allowed=Boolean(row.permissions_json)&&supervisorAllowed(permissions,req.baseUrl,permissionMethod,req.path)&&(!granular||sensitivePermissionAllowed(sensitive,granular));
         if(!allowed){await writeAudit(req,"ACCESS_DENIED","request",null,undefined,undefined,"ERROR",{path:req.originalUrl,requiredPermission:granular||null});return res.status(403).json({message:"Esta ação não está liberada nas suas permissões."});}
+        req.supervisorAccess = { permissions, sensitive };
         return next();
       }
       if (!roles.includes(req.auth.role)) return res.status(403).json({ message: "Sem permissão." });

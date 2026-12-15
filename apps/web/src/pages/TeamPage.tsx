@@ -4,7 +4,7 @@ import {Modal} from "../components/Modal";
 import {Badge, Empty, PageHeader} from "../components/Ui";
 import {DataTable} from "../components/DataTable";
 import {Field,modules,SaveForm,ResourceState,useResource} from "./CommercialUi";
-const sensitive:Record<string,string>={"whatsapp.manage":"Gerenciar WhatsApp","overtime.manage":"Gerenciar horas extras","reports.export":"Exportar relatórios","points.adjust":"Ajustar marcações","adjustments.approve":"Aprovar/rejeitar ajustes","audit.view":"Consultar auditoria"};
+const sensitive:Record<string,string>={"whatsapp.manage":"Gerenciar WhatsApp","overtime.manage":"Gerenciar horas extras","reports.export":"Exportar relatórios","points.adjust":"Ajustar marcações","adjustments.approve":"Aprovar/rejeitar ajustes","audit.view":"Consultar auditoria","employees.privateData":"Editar salário-base e data de nascimento (requer Funcionários → Consultar e alterar)"};
 export function TeamPage() {
   const r = useResource("/team");
   const [form, setForm] = useState<any>(null);

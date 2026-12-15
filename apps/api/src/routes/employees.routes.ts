@@ -1,7 +1,7 @@
 import { checkEmployeeCapacity } from "../services/entitlements.service.js";
 import { employeeEmailSuggestions, employeeEmailTaken } from "../services/employee-email.service.js";
 import { employeeImportRouter } from "./employee-import.routes.js";
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { enqueueControlIdEmployeeRemoval, enqueueControlIdEmployeeSync } from "../services/control-id-sync.service.js";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
@@ -10,17 +10,37 @@ import { authMiddleware } from "../middlewares/auth.js";
 import { requireRole } from "../middlewares/require-role.js";
 import { BRASILIA_NOW_SQL } from "../utils/db-time.js";
 import { writeAudit } from "../utils/audit.js";
+import { sensitivePermissionAllowed } from "../services/commercial-rules.js";
 
 export const employeesRouter = Router();
 employeesRouter.use(authMiddleware, requireRole("SUPER_ADMIN", "TENANT_ADMIN", "RH", "GESTOR", "SUPERVISOR"));
 
 employeesRouter.use("/import", employeeImportRouter);
 
-const canManagePrivateEmployeeData = (role: string) => role === "TENANT_ADMIN" || role === "RH";
+function canManagePrivateEmployeeData(req: Request) {
+  const role = req.auth!.role;
+  return role === "TENANT_ADMIN" || role === "RH" ||
+    (role === "SUPERVISOR" && req.supervisorAccess?.permissions.employees === "write" &&
+      sensitivePermissionAllowed(req.supervisorAccess.sensitive, "employees.privateData"));
+}
 
-const listSql = (includePrivateData: boolean) => `SELECT e.id, e.company_id, e.name, e.cpf, e.pis, e.registration_number,
+function privateEmployeeColumns(req: Request) {
+  if (!canManagePrivateEmployeeData(req)) return { sql: "", params: [] };
+  const companyId = req.auth!.role === "SUPERVISOR" ? req.auth!.companyId : null;
+  return companyId
+    ? { sql: "IF(e.company_id=?, e.base_salary, NULL) AS base_salary, IF(e.company_id=?, e.birth_date, NULL) AS birth_date,", params: [companyId, companyId] }
+    : { sql: "e.base_salary, e.birth_date,", params: [] };
+}
+
+function canWritePrivateEmployeeData(req: Request, ...companyIds: number[]) {
+  const companyId = req.auth!.companyId;
+  return canManagePrivateEmployeeData(req) &&
+    (req.auth!.role !== "SUPERVISOR" || !companyId || companyIds.every(id => id === companyId));
+}
+
+const listSql = (privateColumns: string) => `SELECT e.id, e.company_id, e.name, e.cpf, e.pis, e.registration_number,
                         e.admission_date, e.ctps, e.position_name, e.department_name,
-                        ${includePrivateData ? "e.base_salary, e.birth_date," : ""}
+                        ${privateColumns}
                          e.group_id, g.name AS group_name, e.work_schedule_id, e.biometric_exempt, e.auto_deduct_scheduled_break, e.active,
                         c.legal_name AS company_name,
                         s.name AS schedule_name,
@@ -43,7 +63,8 @@ employeesRouter.get("/", async (req, res) => {
   const companyId = req.query.companyId ? Number(req.query.companyId) : null;
   const search = String(req.query.search || "").trim();
   const clauses: string[] = [];
-  const params: any[] = [req.auth!.tenantId];
+  const privateColumns = privateEmployeeColumns(req);
+  const params: any[] = [...privateColumns.params, req.auth!.tenantId];
   if (!includeInactive) clauses.push("e.active=1");
   if (companyId) { clauses.push("e.company_id=?"); params.push(companyId); }
   if (search) {
@@ -51,7 +72,7 @@ employeesRouter.get("/", async (req, res) => {
     params.push(`%${search}%`, `%${search}%`, `%${search}%`);
   }
   const [rows] = await pool.query<any[]>(
-    `${listSql(canManagePrivateEmployeeData(req.auth!.role))} ${clauses.length ? "AND " + clauses.join(" AND ") : ""} ORDER BY e.name`,
+    `${listSql(privateColumns.sql)} ${clauses.length ? "AND " + clauses.join(" AND ") : ""} ORDER BY e.name`,
     params
   );
   res.json(rows);
@@ -111,9 +132,10 @@ employeesRouter.get("/:id/locations", async (req, res) => {
 
 employeesRouter.get("/:id", async (req, res) => {
   const id = Number(req.params.id);
+  const privateColumns = privateEmployeeColumns(req);
   const [rows] = await pool.query<any[]>(
-    `${listSql(canManagePrivateEmployeeData(req.auth!.role))} AND e.id=? LIMIT 1`,
-    [req.auth!.tenantId, id],
+    `${listSql(privateColumns.sql)} AND e.id=? LIMIT 1`,
+    [...privateColumns.params, req.auth!.tenantId, id],
   );
   if (!rows[0]) return res.status(404).json({ message: "Funcionário não encontrado." });
   res.json(rows[0]);
@@ -185,7 +207,7 @@ employeesRouter.post(
     const parsed = employeeSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Dados inválidos.", issues: parsed.error.flatten() });
     const e = parsed.data;
-    if ((e.baseSalary !== undefined || e.birthDate !== undefined) && !canManagePrivateEmployeeData(req.auth!.role))
+    if ((e.baseSalary !== undefined || e.birthDate !== undefined) && !canWritePrivateEmployeeData(req, e.companyId))
       return res.status(403).json({ message: "Sem permissão para informar dados reservados do cadastro." });
     const relationError = await validateRelations(req.auth!.tenantId, e.companyId, e.workScheduleId, e.groupId);
     if (relationError) return res.status(400).json({ message: relationError });
@@ -253,7 +275,8 @@ employeesRouter.put(
     const parsed = employeeSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Dados inválidos." });
     const e = parsed.data;
-    if ((e.baseSalary !== undefined || e.birthDate !== undefined) && !canManagePrivateEmployeeData(req.auth!.role))
+    const changesPrivateData = e.baseSalary !== undefined || e.birthDate !== undefined;
+    if (changesPrivateData && !canWritePrivateEmployeeData(req, e.companyId))
       return res.status(403).json({ message: "Sem permissão para alterar dados reservados do cadastro." });
     const relationError = await validateRelations(req.auth!.tenantId, e.companyId, e.workScheduleId, e.groupId);
     if (relationError) return res.status(400).json({ message: relationError });
@@ -274,6 +297,16 @@ employeesRouter.put(
       await conn.query("SELECT id FROM tenants WHERE id=? FOR UPDATE",[req.auth!.tenantId]);
       const [current] = await conn.query<any[]>("SELECT * FROM employees WHERE id=? AND tenant_id=? FOR UPDATE", [id, req.auth!.tenantId]);
       if (!current[0]) throw Object.assign(new Error("Funcionário não encontrado."), { status: 404 });
+      const originalCompanyId = Number(current[0].company_id);
+      const supervisorCompanyId = req.auth!.role === "SUPERVISOR" ? req.auth!.companyId : null;
+      if (supervisorCompanyId && originalCompanyId !== e.companyId) {
+        await conn.rollback();
+        return res.status(403).json({ message: "A transferência entre empresas exige um perfil com acesso a ambas." });
+      }
+      if (changesPrivateData && !canWritePrivateEmployeeData(req, originalCompanyId, e.companyId)) {
+        await conn.rollback();
+        return res.status(403).json({ message: "Sem permissão para alterar dados reservados desta empresa." });
+      }
       beforeRows[0] = current[0];
       const autoDeductScheduledBreak = e.autoDeductScheduledBreak === undefined
         ? Boolean(current[0].auto_deduct_scheduled_break)
