@@ -2,7 +2,7 @@ import {pool} from '../db/pool.js';
 import {BRASILIA_NOW_SQL} from '../utils/db-time.js';
 import {createTenantInTransaction} from './tenant-provisioning.service.js';
 import {provisionMovyoCustomer} from './movyo-client.service.js';
-import {createProductSubscriptionMonthlyCharge} from './financial.service.js';
+import {createProductSubscriptionMonthlyCharge,getCharge} from './financial.service.js';
 import {syncSubscriptionOperationalState} from './product-integration.service.js';
 import {assertMovyoProvisioningCustomer,assertProductDocumentsReady,buildMovyoProvisioningPayload,firstProductDueDate,addCalendarDays} from './product-provisioning-core.js';
 
@@ -108,6 +108,10 @@ async function finalizeMovyoProvisioning(prepared:any,externalAccountId:string,r
     const [subs]: any=await conn.query('SELECT * FROM product_subscriptions WHERE id=? FOR UPDATE',[prepared.subscriptionId]);const current=subs[0];
     if(!current)throw fail('Assinatura Movyo preparada não foi encontrada.',409,'PRODUCT_SUBSCRIPTION_NOT_FOUND');
     if(current.external_account_id&&String(current.external_account_id)!==String(externalAccountId))throw fail('A assinatura já está vinculada a outro restaurante Movyo.',409,'MOVYO_EXTERNAL_ACCOUNT_CONFLICT');
+    if(current.external_account_id){
+      await conn.commit();
+      return;
+    }
     await conn.query(`UPDATE product_subscriptions SET external_source='MOVYO',external_account_id=?,billing_source='PONTO_CERTO',status='GRACE',current_period_start=?,current_period_end=?,next_due_date=?,grace_until=?,blocked_at=NULL,updated_at=${BRASILIA_NOW_SQL} WHERE id=?`,[externalAccountId,`${prepared.startsAt} 00:00:00`,`${prepared.dueDate} 23:59:59`,prepared.dueDate,`${prepared.graceUntil} 23:59:59`,prepared.subscriptionId]);
     await conn.query('UPDATE commercial_contracts SET product_subscription_id=?,updated_at=NOW() WHERE id=?',[prepared.subscriptionId,c.id]);
     await conn.query("UPDATE commercial_proposals SET converted_customer_id=?,converted_subscription_id=?,status='CONVERTED',updated_by=?,updated_at=NOW() WHERE id=?",[c.commercial_customer_id,prepared.subscriptionId,actorUserId,c.proposal_id]);
@@ -134,7 +138,17 @@ async function provisionMovyo(contractId:number,actorUserId:number){
   await finalizeMovyoProvisioning(prepared,externalAccountId,remoteResponse,actorUserId);
   let charge:any=null,billingWarning:string|null=null;
   try{
-    charge=await createProductSubscriptionMonthlyCharge(prepared.subscriptionId,prepared.dueDate.slice(0,7),actorUserId,{issue:true,sendEmailAfterIssue:true});
+    const competence=prepared.dueDate.slice(0,7);
+    const [existing]=await pool.query<any[]>(`SELECT id,status FROM financial_charges
+      WHERE product_subscription_id=? AND type='MONTHLY' AND competence=?
+      ORDER BY revision DESC,id DESC LIMIT 1`,[prepared.subscriptionId,competence]);
+    const firstCharge=existing[0];
+    const hasLaterCycle=dateOnly(prepared.subscription?.next_due_date)!==prepared.dueDate;
+    if(firstCharge&&(hasLaterCycle||!['DRAFT','FAILED','ISSUING'].includes(firstCharge.status))){
+      charge=await getCharge(Number(firstCharge.id));
+    }else if(!hasLaterCycle){
+      charge=await createProductSubscriptionMonthlyCharge(prepared.subscriptionId,competence,actorUserId,{issue:true,sendEmailAfterIssue:true});
+    }
   }catch(error:any){billingWarning=String(error?.message||error);await syncSubscriptionOperationalState(prepared.subscriptionId,'PROVISIONED_WITHOUT_CHARGE').catch(()=>undefined);}
   return{productCode:'MOVYO',commercialCustomerId:Number(prepared.c.commercial_customer_id),productSubscriptionId:prepared.subscriptionId,externalAccountId,alreadyConverted:Boolean(prepared.subscription?.external_account_id),charge,billingWarning};
 }

@@ -1,5 +1,5 @@
-import {addOneCalendarMonthDate} from '../../api/src/services/product-subscription-core.js';
-import {mapSubscriptionOperationalState} from '../../api/src/services/product-integration-core.js';
+import {addOneCalendarMonthDate} from '../../apps/api/src/services/product-subscription-core.js';
+import {mapSubscriptionOperationalState} from '../../apps/api/src/services/product-integration-core.js';
 
 type MappingStatus='LEGACY_MOVYO'|'READY_TO_MIGRATE'|'PONTO_CERTO';
 type Subscription={id:number;billingSource:'MOVYO_LEGACY'|'PONTO_CERTO';status:string;currentPeriodEnd:string;nextDueDate:string};
