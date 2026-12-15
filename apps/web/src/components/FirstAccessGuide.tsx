@@ -10,11 +10,38 @@ type GuideStep = {
   href: string;
   linkLabel?: string;
   requiresReportExport?: boolean;
+  requiresFaceEnrollment?: boolean;
+  roles?: string[];
 };
 
 const companySteps: GuideStep[] = [
   { page: "dashboard", title: "Veja quem ainda não bateu ponto", description: "Na Visão geral, abra Sem batida hoje para ver quem já deveria ter iniciado a jornada e ainda não registrou ponto.", href: "#dashboard" },
-  { page: "employees", title: "Cadastre a data de nascimento", description: "Em Funcionários, abra um cadastro novo ou edite um existente. Preencha Data de nascimento e salve. O campo é opcional.", href: "#employees" },
+  { page: "employees", title: "Cadastre a data de nascimento", description: "Em Funcionários, abra um cadastro novo ou edite um existente. Preencha Data de nascimento e salve. O campo é opcional.", href: "#employees", roles: ["TENANT_ADMIN", "RH"] },
+  {
+    page: "employees",
+    title: "Cadastre uma foto para o iDFace",
+    href: "#employees",
+    requiresFaceEnrollment: true,
+    instructions: [
+      "Em Funcionários, abra Editar no cadastro da pessoa.",
+      "Na seção Foto para o iDFace, clique em Tirar foto ou Selecionar imagem. Use uma foto frontal, em JPG ou PNG, de até 5 MB.",
+      "Clique em Salvar foto. Com o iDFace configurado para a empresa, a imagem entra na fila e o próprio relógio faz o reconhecimento facial.",
+      "Em Equipamentos Control iD, quem tem acesso ao módulo pode acompanhar a sincronização.",
+    ],
+  },
+  {
+    page: "team",
+    title: "Libere salário-base e data de nascimento para um supervisor",
+    href: "#team",
+    linkLabel: "Abrir Supervisores",
+    roles: ["TENANT_ADMIN"],
+    instructions: [
+      "Entre com o perfil Master da Empresa. Em Supervisores, clique em Editar permissões ao lado da pessoa.",
+      "Em Permissões por módulo, defina Funcionários como Consultar e alterar.",
+      "Em Operações sensíveis, marque Editar salário-base e data de nascimento e clique em Salvar.",
+      "Peça ao supervisor para sair e entrar novamente. Os campos ficam disponíveis ao editar o cadastro de funcionários da empresa dele.",
+    ],
+  },
   { page: "occurrences", title: "Registre uma justificativa", description: "Em Ocorrências, atestados e férias usam dias completos. Declarações usam uma data e um intervalo de horas. Informe uma observação para auditoria.", href: "#occurrences" },
   { page: "reports", title: "Confira o espelho mensal", description: "Em Relatórios, escolha o funcionário e o período. A coluna Abonadas mostra o tempo justificado. Quem tem acesso de alteração pode usar Reprocessar período.", href: "#reports" },
   {
@@ -58,18 +85,21 @@ const saasSteps: GuideStep[] = [
   },
 ];
 
-export function FirstAccessGuide({ userId, role, allowedPages, canExportReports }: {
+export function FirstAccessGuide({ userId, role, allowedPages, canExportReports, canEnrollFace }: {
   userId: number;
   role: string;
   allowedPages?: string[];
   canExportReports?: boolean;
+  canEnrollFace?: boolean;
 }) {
-  const key = `pc_first_access_2026_12_v3:${userId}`;
+  const version = role === "SUPER_ADMIN" ? "v3" : "v4";
+  const key = `pc_first_access_2026_12_${version}:${userId}`;
   const steps = role === "SUPER_ADMIN"
     ? saasSteps
     : companySteps.filter(step => allowedPages?.includes(step.page)
       && (!step.requiresReportExport || canExportReports)
-      && (step.page !== "employees" || ["TENANT_ADMIN", "RH"].includes(role)));
+      && (!step.requiresFaceEnrollment || canEnrollFace)
+      && (!step.roles || step.roles.includes(role)));
   const [index, setIndex] = useState<number | null>(null);
   const hasSteps = steps.length > 0;
 

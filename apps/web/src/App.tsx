@@ -463,6 +463,7 @@ export function App() {
                 .filter(link => link.id !== "audit" || user.role !== "SUPERVISOR" || user.sensitivePermissions?.["audit.view"] === true)
                 .map(link => link.id)}
               canExportReports={user.role !== "SUPERVISOR" || user.sensitivePermissions?.["reports.export"] === true}
+              canEnrollFace={canAdmin || (user.role === "SUPERVISOR" && !!user.company_id && user.permissions?.employees === "write")}
             />
             <span className="top-user">{user.name}</span>
           </header>
