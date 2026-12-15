@@ -157,11 +157,12 @@ admin.get(
     if (terminal) {
       const [employees] = await pool.query<any[]>(
         `SELECT e.id,e.name,e.registration_number,e.active,e.updated_at AS employee_updated_at,
-                (f.employee_id IS NOT NULL) AS has_face,
+                IF(d.employee_id IS NULL,f.employee_id IS NOT NULL,d.image IS NOT NULL) AS has_face,
                 m.sync_status,m.last_error_code,m.last_error_message,m.updated_at AS mapping_updated_at,
                 j.job_type,j.status AS job_status,j.attempts,j.last_error AS job_error,j.updated_at AS job_updated_at
            FROM employees e
            LEFT JOIN employee_face_images f ON f.tenant_id=e.tenant_id AND f.employee_id=e.id
+           LEFT JOIN control_id_face_images d ON d.tenant_id=e.tenant_id AND d.employee_id=e.id
            LEFT JOIN control_id_employee_mappings m
              ON m.tenant_id=e.tenant_id AND m.company_id=e.company_id AND m.employee_id=e.id AND m.terminal_id=?
            LEFT JOIN (

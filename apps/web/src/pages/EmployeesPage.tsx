@@ -851,8 +851,12 @@ export function EmployeesPage({
                 Use para funcionários que não registram as batidas do intervalo. Com quatro marcações, nenhum desconto adicional será aplicado.
               </div>
 
-              <div className="section-label span-2">Foto para validação facial</div>
-              {editing ? <EmployeeFacePhoto key={editing.id} employeeId={editing.id} /> : <p className="muted span-2">Salve o funcionário primeiro. Depois, abra “Editar” para cadastrar a foto do rosto.</p>}
+              <div className="section-label span-2">Foto para o iDFace</div>
+              {editing ? <EmployeeFacePhoto key={editing.id} employeeId={editing.id} device /> : <p className="muted span-2">Salve o cadastro e abra “Editar” para incluir a foto.</p>}
+              {editing && <details className="span-2">
+                <summary>Foto para validação no aplicativo</summary>
+                <EmployeeFacePhoto key={editing.id} employeeId={editing.id} />
+              </details>}
               <div className="section-label span-2">Acesso ao aplicativo</div>
               <div className="span-2" aria-live="polite">
                 <p className="muted">Sugestão: nome.ultimosobrenome@primeironomedaempresa.com.br. Informe nome completo e empresa para consultar opções disponíveis.</p>

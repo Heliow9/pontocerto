@@ -1,4 +1,5 @@
 import { Router } from "express";
+import type { PoolConnection } from "mysql2/promise";
 import multer from "multer";
 import { pool } from "../db/pool.js";
 import { authMiddleware } from "../middlewares/auth.js";
@@ -40,10 +41,10 @@ async function employee(req: any) {
     throw faceError("Funcionário não encontrado.", "EMPLOYEE_NOT_FOUND", 404);
   return rows[0];
 }
-async function withPhotoLock(
+async function withPhotoLock<T>(
   tenantId: number,
   employeeId: number,
-  operation: (db: any) => Promise<void>,
+  operation: (db: PoolConnection) => Promise<T>,
 ) {
   const db = await pool.getConnection();
   const key = "pc:punch:" + tenantId + ":" + employeeId;
@@ -59,7 +60,7 @@ async function withPhotoLock(
         "FACE_BUSY",
         409,
       );
-    await operation(db);
+    return await operation(db);
   } finally {
     if (locked) await db.query("SELECT RELEASE_LOCK(?)", [key]).catch(() => {});
     db.release();
@@ -88,6 +89,79 @@ faceRouter.get("/employee/:id/photo", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.type(rows[0].mime_type).send(rows[0].image);
+});
+
+faceRouter.get("/employee/:id/idface/photo", async (req, res) => {
+  const e = await employee(req);
+  const [rows] = await pool.query<any[]>(
+    `SELECT IF(d.employee_id IS NULL,f.image,d.image) AS image,
+            IF(d.employee_id IS NULL,f.mime_type,d.mime_type) AS mime_type
+       FROM employees e
+       LEFT JOIN employee_face_images f ON f.tenant_id=e.tenant_id AND f.employee_id=e.id
+       LEFT JOIN control_id_face_images d ON d.tenant_id=e.tenant_id AND d.employee_id=e.id
+      WHERE e.tenant_id=? AND e.id=?`,
+    [req.auth!.tenantId, e.id],
+  );
+  if (!rows[0]?.image) return res.status(404).json({ message: "Foto do iDFace não cadastrada." });
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.type(rows[0].mime_type).send(rows[0].image);
+});
+
+faceRouter.post(
+  "/employee/:id/idface/photo",
+  (req, res, next) => upload(req, res, (error) =>
+    error ? res.status(400).json({ message: "Envie uma única foto JPG ou PNG de até 5 MB." }) : next()),
+  async (req, res) => {
+    const e = await employee(req);
+    const image = req.file?.buffer;
+    if (!image) return res.status(400).json({ message: "Selecione a foto do funcionário." });
+    const mime = validateFaceImage(image);
+    const { tenantId, userId } = req.auth!;
+    const controlId = await withPhotoLock(tenantId, e.id, async (db) => {
+      await db.beginTransaction();
+      try {
+        await db.query(
+        `INSERT INTO control_id_face_images (tenant_id,employee_id,image,mime_type,updated_by,updated_at)
+         VALUES (?,?,?,?,?,${BRASILIA_NOW_SQL})
+         ON DUPLICATE KEY UPDATE image=VALUES(image),mime_type=VALUES(mime_type),updated_by=VALUES(updated_by),updated_at=VALUES(updated_at)`,
+        [tenantId, e.id, image, mime, userId],
+        );
+        const sync = await enqueueControlIdEmployeeSync({ tenantId, companyId: Number(e.company_id), employeeId: e.id }, db);
+        await db.commit();
+        return sync;
+      } catch (error) {
+        await db.rollback();
+        throw error;
+      }
+    });
+    await writeAudit(req, "FACE_PHOTO_SAVE", "employee", e.id, undefined, { enrolled: true, destination: "iDFace" });
+    res.json({ ok: true, enrolled: true, controlId });
+  },
+);
+
+faceRouter.delete("/employee/:id/idface/photo", async (req, res) => {
+  const e = await employee(req);
+  const { tenantId, userId } = req.auth!;
+  const controlId = await withPhotoLock(tenantId, e.id, async (db) => {
+    await db.beginTransaction();
+    try {
+      await db.query(
+      `INSERT INTO control_id_face_images (tenant_id,employee_id,image,mime_type,updated_by,updated_at)
+       VALUES (?,?,NULL,NULL,?,${BRASILIA_NOW_SQL})
+       ON DUPLICATE KEY UPDATE image=NULL,mime_type=NULL,updated_by=VALUES(updated_by),updated_at=VALUES(updated_at)`,
+      [tenantId, e.id, userId],
+      );
+      const sync = await enqueueControlIdEmployeeRemoval({ tenantId, employeeId: e.id, faceOnly: true }, db);
+      await db.commit();
+      return sync;
+    } catch (error) {
+      await db.rollback();
+      throw error;
+    }
+  });
+  await writeAudit(req, "FACE_PHOTO_REMOVE", "employee", e.id, undefined, { enrolled: false, destination: "iDFace" });
+  res.json({ ok: true, enrolled: false, controlId });
 });
 faceRouter.post(
   "/employee/:id/photo",
@@ -141,25 +215,35 @@ faceRouter.post(
 );
 faceRouter.delete("/employee/:id/photo", async (req, res) => {
   const e = await employee(req);
-  await withPhotoLock(req.auth!.tenantId, e.id, async (db) => {
+  const controlId = await withPhotoLock(req.auth!.tenantId, e.id, async (db) => {
     await removeEmployeeFaceIndex({
       tenantId: req.auth!.tenantId,
       companyId: Number(e.company_id),
       employeeId: Number(e.id),
       db,
     });
-    await db.query(
-      "DELETE FROM employee_face_images WHERE tenant_id=? AND employee_id=?",
-      [req.auth!.tenantId, e.id],
-    );
+    await db.beginTransaction();
+    try {
+      await db.query(
+        "DELETE FROM employee_face_images WHERE tenant_id=? AND employee_id=?",
+        [req.auth!.tenantId, e.id],
+      );
+      const [devicePhotos] = await db.query<any[]>(
+        "SELECT 1 FROM control_id_face_images WHERE tenant_id=? AND employee_id=? AND image IS NOT NULL",
+        [req.auth!.tenantId, e.id],
+      );
+      const sync = devicePhotos.length ? null : await enqueueControlIdEmployeeRemoval({
+        tenantId: req.auth!.tenantId, employeeId: Number(e.id), faceOnly: true,
+      }, db);
+      await db.commit();
+      return sync;
+    } catch (error) {
+      await db.rollback();
+      throw error;
+    }
   });
   await writeAudit(req, "FACE_PHOTO_REMOVE", "employee", e.id, undefined, {
     enrolled: false,
-  });
-  const controlId = await enqueueControlIdEmployeeRemoval({
-    tenantId: req.auth!.tenantId,
-    employeeId: Number(e.id),
-    faceOnly: true,
   });
   res.json({
     ok: true,

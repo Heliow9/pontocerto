@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { PoolConnection } from "mysql2/promise";
 import { pool } from "../db/pool.js";
 import { BRASILIA_NOW_SQL } from "../utils/db-time.js";
 import {
@@ -8,8 +9,8 @@ import {
   type ControlIdJobType,
 } from "./control-id-core.js";
 
-async function terminalForCompany(tenantId: number, companyId: number) {
-  const [rows] = await pool.query<any[]>(
+async function terminalForCompany(tenantId: number, companyId: number, db: Pick<PoolConnection, "query"> = pool) {
+  const [rows] = await db.query<any[]>(
     "SELECT id FROM control_id_terminals WHERE tenant_id=? AND company_id=? AND active=1 LIMIT 1",
     [tenantId, companyId],
   );
@@ -38,22 +39,25 @@ export async function enqueueControlIdEmployeeSync(args: {
   tenantId: number;
   companyId: number;
   employeeId: number;
-}) {
-  const terminalId = await terminalForCompany(args.tenantId, args.companyId);
+}, transaction?: PoolConnection) {
+  const terminalId = await terminalForCompany(args.tenantId, args.companyId, transaction);
   if (!terminalId) return { queued: false, reason: "TERMINAL_NOT_CONFIGURED" };
-  const conn = await pool.getConnection();
+  const conn = transaction ?? await pool.getConnection();
   try {
-    await conn.beginTransaction();
+    if (!transaction) await conn.beginTransaction();
     const [rows] = await conn.query<any[]>(
-      `SELECT e.id,e.name,e.registration_number,e.active,f.image,f.updated_at
+      `SELECT e.id,e.name,e.registration_number,e.active,
+              IF(d.employee_id IS NULL,f.image,d.image) AS image,
+              COALESCE(d.updated_at,f.updated_at) AS updated_at
          FROM employees e
          LEFT JOIN employee_face_images f ON f.employee_id=e.id AND f.tenant_id=e.tenant_id
+         LEFT JOIN control_id_face_images d ON d.employee_id=e.id AND d.tenant_id=e.tenant_id
         WHERE e.id=? AND e.tenant_id=? AND e.company_id=? LIMIT 1 FOR UPDATE`,
       [args.employeeId, args.tenantId, args.companyId],
     );
     const employee = rows[0];
     if (!employee?.active || !employee.image) {
-      await conn.rollback();
+      if (!transaction) await conn.rollback();
       return { queued: false, reason: employee ? "FACE_REQUIRED" : "EMPLOYEE_NOT_FOUND" };
     }
     await conn.query(
@@ -81,13 +85,13 @@ export async function enqueueControlIdEmployeeSync(args: {
         timestamp: Math.floor(new Date(employee.updated_at || Date.now()).getTime() / 1000),
       },
     });
-    await conn.commit();
+    if (!transaction) await conn.commit();
     return { queued: true, terminalId, version };
   } catch (error) {
-    await conn.rollback();
+    if (!transaction) await conn.rollback();
     throw error;
   } finally {
-    conn.release();
+    if (!transaction) conn.release();
   }
 }
 
@@ -95,10 +99,10 @@ export async function enqueueControlIdEmployeeRemoval(args: {
   tenantId: number;
   employeeId: number;
   faceOnly?: boolean;
-}) {
-  const conn = await pool.getConnection();
+}, transaction?: PoolConnection) {
+  const conn = transaction ?? await pool.getConnection();
   try {
-    await conn.beginTransaction();
+    if (!transaction) await conn.beginTransaction();
     const [rows] = await conn.query<any[]>(
       `SELECT m.terminal_id,m.employee_id,m.vendor_user_id,m.desired_version
          FROM control_id_employee_mappings m
@@ -123,21 +127,24 @@ export async function enqueueControlIdEmployeeRemoval(args: {
           jobType: "DELETE_USER", version, payload: { vendorUserId: Number(mapping.vendor_user_id) },
         });
     }
-    await conn.commit();
+    if (!transaction) await conn.commit();
     return { queued: rows.length > 0, mappings: rows.length };
   } catch (error) {
-    await conn.rollback();
+    if (!transaction) await conn.rollback();
     throw error;
   } finally {
-    conn.release();
+    if (!transaction) conn.release();
   }
 }
 
 export async function enqueueControlIdCompanySync(tenantId: number, companyId: number) {
   const [employees] = await pool.query<any[]>(
     `SELECT e.id FROM employees e
-      JOIN employee_face_images f ON f.employee_id=e.id AND f.tenant_id=e.tenant_id
-     WHERE e.tenant_id=? AND e.company_id=? AND e.active=1 ORDER BY e.id`,
+      LEFT JOIN employee_face_images f ON f.employee_id=e.id AND f.tenant_id=e.tenant_id
+      LEFT JOIN control_id_face_images d ON d.employee_id=e.id AND d.tenant_id=e.tenant_id
+     WHERE e.tenant_id=? AND e.company_id=? AND e.active=1
+       AND IF(d.employee_id IS NULL,f.employee_id IS NOT NULL,d.image IS NOT NULL)
+     ORDER BY e.id`,
     [tenantId, companyId],
   );
   let queued = 0;

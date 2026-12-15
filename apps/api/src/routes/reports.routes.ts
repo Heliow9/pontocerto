@@ -239,7 +239,7 @@ function renderMonthlyReport(doc: PDFKit.PDFDocument, data: NonNullable<Awaited<
   function header() {
     doc.rect(left, 24, right - left, 34).fill("#1f3b68");
     doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(17)
-      .text(employee.report_title || "Relatório de Pontos", left + 12, 34, { align: "right", width: right - left - 24 });
+      .text(employee.report_title || "Relatório de Pontos", left + 12, 34, { align: "right", width: right - left - 24, height: 22, ellipsis: true });
     doc.fillColor("#111827");
   }
 
@@ -252,13 +252,18 @@ function renderMonthlyReport(doc: PDFKit.PDFDocument, data: NonNullable<Awaited<
     `PIS: ${employee.pis || "-"}`,
     `MATRÍCULA: ${employee.registration_number || "-"}`,
     `DATA DE ADMISSÃO: ${employee.admission_date ? ptDate(employee.admission_date) : "-"}`,
-    `CTPS: ${employee.ctps || "-"}`,
     `CARGO: ${employee.position_name || "-"}`,
     `EMPRESA: ${employee.company_name}`,
-    `CNPJ: ${employee.cnpj || "-"}`,
     `PERÍODO: ${ptDate(start)} a ${ptDate(end)}`
   ];
-  for (const line of employeeLines) { doc.text(line, left, y); y += 10; }
+  for (const line of employeeLines) {
+    doc.fontSize(7.8);
+    const width = 324;
+    const measured = doc.widthOfString(line);
+    if (measured > width) doc.fontSize(Math.max(6, 7.8 * width / measured));
+    doc.text(line, left, y, { width, height: 10, ellipsis: true });
+    y += 10;
+  }
 
   const weekdayNames = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
   const scheduleX = 360;
@@ -280,7 +285,8 @@ function renderMonthlyReport(doc: PDFKit.PDFDocument, data: NonNullable<Awaited<
 
   const headers = ["DATA", "STATUS", "PONTOS", "CH", "HT_NORMAIS", "EX_EN", "AT", "FA"];
   const widths = [76, 94, 120, 42, 67, 56, 46, 46];
-  const rowHeight = 17;
+  const rowHeight = 15;
+  const summarySpace = 122;
 
   function tableHeader() {
     let x = left;
@@ -346,7 +352,7 @@ function renderMonthlyReport(doc: PDFKit.PDFDocument, data: NonNullable<Awaited<
     y += rowHeight;
   }
 
-  addPageIfNeeded(122);
+  addPageIfNeeded(summarySpace);
   y += 9;
   doc.fillColor("#111827").font("Helvetica-Bold").fontSize(7.4)
     .text(`AT - Atraso ${minutesToHHMM(-totalLate)}`, left, y)
@@ -367,6 +373,6 @@ function renderMonthlyReport(doc: PDFKit.PDFDocument, data: NonNullable<Awaited<
   const footer = employee.report_footer || "Ponto Certo SaaS - Sistema de gestão de jornada";
   doc.fontSize(6.5).fillColor("#4b5563").text(
     `${footer} - emitido em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
-    left, y, { width: right - left, align: "center" }
+    left, y, { width: right - left, height: 16, align: "center", ellipsis: true }
   );
 }

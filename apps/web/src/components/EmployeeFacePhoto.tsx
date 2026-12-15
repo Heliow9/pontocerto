@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { apiMessage } from "../utils";
 
-export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
+export function EmployeeFacePhoto({ employeeId, device = false }: { employeeId: number; device?: boolean }) {
+  const base = `/face/employee/${employeeId}${device ? "/idface" : ""}`;
   const [enrolled, setEnrolled] = useState(false);
   const [current, setCurrent] = useState<Blob | null>(null);
   const [selected, setSelected] = useState<File | null>(null);
@@ -20,20 +21,16 @@ export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
     setError("");
     setSelected(null);
     setCurrent(null);
+    setEnrolled(false);
     api
-      .get(`/face/employee/${employeeId}/status`)
-      .then(async ({ data }) => {
+      .get(`${base}/photo`, { responseType: "blob" })
+      .then(({ data }) => {
         if (!live) return;
-        setEnrolled(data.enrolled);
-        if (data.enrolled) {
-          const response = await api.get(`/face/employee/${employeeId}/photo`, {
-            responseType: "blob",
-          });
-          if (live) setCurrent(response.data);
-        }
+        setCurrent(data);
+        setEnrolled(true);
       })
       .catch((err) => {
-        if (live) setError(apiMessage(err));
+        if (live && err.response?.status !== 404) setError(apiMessage(err));
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -41,7 +38,7 @@ export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
     return () => {
       live = false;
     };
-  }, [employeeId, retry]);
+  }, [base, retry]);
   useEffect(() => {
     const blob = selected || current;
     if (!blob) {
@@ -73,11 +70,15 @@ export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
     try {
       const data = new FormData();
       data.append("photo", selected);
-      await api.post(`/face/employee/${employeeId}/photo`, data);
+      const response = await api.post(`${base}/photo`, data);
       setCurrent(selected);
       setSelected(null);
       setEnrolled(true);
-      setMessage("Foto salva. As próximas marcações serão validadas pela AWS.");
+      setMessage(device
+        ? response.data.controlId?.queued
+          ? "Foto salva e enviada para a fila do iDFace. Acompanhe em Equipamentos Control iD."
+          : "Foto salva. A sincronização exige um funcionário ativo e um iDFace configurado para a empresa."
+        : "Foto salva. As próximas marcações serão validadas pela AWS.");
     } catch (err) {
       setError(apiMessage(err));
     } finally {
@@ -87,7 +88,7 @@ export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
   async function remove() {
     if (
       !confirm(
-        "Remover a foto? As próximas marcações seguirão sem comparação facial.",
+        device ? "Remover a foto do iDFace?" : "Remover a foto usada nas marcações do aplicativo?",
       )
     )
       return;
@@ -95,12 +96,12 @@ export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
     setError("");
     setMessage("");
     try {
-      await api.delete(`/face/employee/${employeeId}/photo`);
+      await api.delete(`${base}/photo`);
       setCurrent(null);
       setSelected(null);
       setEnrolled(false);
       setMessage(
-        "Foto removida. O fluxo de ponto sem comparação facial foi mantido.",
+        device ? "Foto removida. A remoção será sincronizada com o iDFace." : "Foto do aplicativo removida.",
       );
     } catch (err) {
       setError(apiMessage(err));
@@ -111,17 +112,17 @@ export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
   return (
     <section
       className="employee-face-photo span-2"
-      aria-label="Foto para validação facial"
+      aria-label={device ? "Foto para o iDFace" : "Foto para o aplicativo"}
       aria-busy={busy}
     >
-      <p>
+      {device ? <p>O relógio faz o reconhecimento facial. Salve aqui a foto que será enviada ao iDFace.</p> : <><p>
         Com foto cadastrada, a selfie do ponto será comparada pela AWS com esta
         imagem. Sem foto, o funcionário mantém o fluxo atual.
       </p>
       <p className="muted">
         A foto e as selfies serão enviadas à AWS para comparação facial.
         Cadastre apenas a foto do funcionário, com sua ciência.
-      </p>
+      </p></>}
       {loading ? (
         <p role="status">Carregando foto…</p>
       ) : (
@@ -139,8 +140,8 @@ export function EmployeeFacePhoto({ employeeId }: { employeeId: number }) {
                 {selected
                   ? "Prévia — ainda não salva"
                   : enrolled
-                    ? "Validação facial ativa"
-                    : "Validação facial não exigida"}
+                    ? device ? "Foto disponível para o iDFace" : "Validação facial ativa"
+                    : device ? "Cadastre uma foto para o relógio" : "Validação facial não exigida"}
               </strong>
               <p>
                 Use uma foto frontal, bem iluminada, com somente um rosto. JPG
