@@ -19,7 +19,9 @@ export function requireRole(...roles: string[]) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!req.auth) return res.status(401).json({ message: "Não autenticado." });
-      if(req.auth.role==="SUPER_ADMIN" && !["/saas","/auth"].some(path=>req.baseUrl.startsWith(path))) {
+      const sharedPostalLookup = req.baseUrl === "/postal-code" &&
+        ["GET", "HEAD"].includes(req.method);
+      if(req.auth.role==="SUPER_ADMIN" && !sharedPostalLookup && !["/saas","/auth"].some(path=>req.baseUrl.startsWith(path))) {
         await writeAudit(req,"ACCESS_DENIED","request",null,undefined,undefined,"ERROR",{path:req.originalUrl,reason:"SUPER_ADMIN_OPERATIONAL_BLOCK"});
         return res.status(403).json({message:"Use o painel SaaS. Operações de empresa pertencem ao ambiente do cliente."});
       }
