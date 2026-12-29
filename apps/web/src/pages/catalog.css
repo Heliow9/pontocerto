@@ -1,0 +1,28 @@
+.catalog-tabs,.mv-options{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 20px}
+.catalog-tabs button{border:1px solid #cedcea;background:white;color:#23415b;padding:11px 20px;border-radius:9px;font-weight:650}
+.catalog-tabs button[aria-pressed=true]{background:#106e77;color:white;border-color:#106e77}
+.catalog-tabs + .panel{padding:24px}
+.mv-rates{margin:22px 0;border-top:1px solid #dfe7ef;padding-top:20px}
+.mv-rates span,.mv-rates p{font-size:13px;color:#4f657a}
+.mv-rates table{width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mv-rates td:not(:first-child),.mv-rates th:not(:first-child){text-align:right}
+.mv-rates td:first-child{font-weight:700}
+.mv-rates td:nth-child(2){background:#f1f6fb}
+.mv-rates td:nth-child(n+3){color:#086e72;font-weight:600}
+.catalog-settings{border-block:1px solid #e2e9ef;margin:18px 0;padding:14px 0}
+.catalog-settings summary{cursor:pointer;color:#126b79;font-size:14px;font-weight:650}
+.catalog-settings .form-grid{margin-top:16px}
+.mv-options{background:#f1faf9;border:1px solid #c5e4df;border-radius:10px;padding:14px;margin:0}
+.mv-options strong{color:#09676c;margin-left:auto}
+.mv-options label{min-width:0}
+.mv-options select{max-width:100%}
+@media(max-width:680px){.catalog-tabs button{flex:1;padding:10px}.catalog-tabs + .panel{padding:14px}.mv-options{display:grid}.mv-options strong{margin:0}}
+.catalog-quote,.catalog-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:16px 0}
+.catalog-quote .mv-options{flex:1;min-width:min(100%,280px)}
+.catalog-shortcuts a{color:#076b73;font-weight:650;font-size:13px;background:white;border:1px solid #d9e6ef;border-radius:9px;padding:10px 15px;text-decoration:none}
+.catalog-shortcuts a:hover{background:#e6f7f7;border-color:#8abdbd}
+.charge-estimate{min-width:145px;font-variant-numeric:tabular-nums}
+.charge-estimate summary{color:#086e78;cursor:pointer;font-size:13px;font-weight:650}
+.charge-estimate details[open]{max-width:250px;white-space:normal}
+.charge-estimate small{display:block;white-space:normal;line-height:1.5}
+.catalog-tabs input{flex:1;min-width:min(100%,240px)}

@@ -49,10 +49,13 @@ export function SaasFinance({view}:{view:View}){
   const [paymentNotice,setPaymentNotice]=useState("");
   const [pushOpen,setPushOpen]=useState(false);
   const [busy,setBusy]=useState(false);
-  const [filters,setFilters]=useState({tenantId:"",status:"",type:"",provider:"",paymentMethod:""});
+  const [filters,setFilters]=useState({tenantId:"",status:view==="delinquent"||new URLSearchParams(location.hash.split("?")[1]).get("status")==="OVERDUE"?"OVERDUE":"",type:"",provider:"",paymentMethod:"" });
   const initialTenant=useMemo(()=>new URLSearchParams((location.hash.split("?")[1]||"")).get("tenant")||"",[location.hash]);
 
-  useEffect(()=>{if(initialTenant)setFilters(f=>({...f,tenantId:initialTenant}));},[initialTenant]);
+  useEffect(()=>{
+    const status=view==="delinquent"||new URLSearchParams(location.hash.split("?")[1]).get("status")==="OVERDUE"?"OVERDUE":"";
+    setFilters(f=>f.tenantId===initialTenant&&f.status===status?f:{...f,tenantId:initialTenant,status});
+  },[initialTenant,view,location.hash]);
 
   async function load(){
     setLoading(true);setError("");
@@ -74,6 +77,21 @@ export function SaasFinance({view}:{view:View}){
     }catch(e){setError(apiMessage(e));}finally{setLoading(false);}
   }
   useEffect(()=>{void load();},[view,filters.tenantId,filters.status,filters.type,filters.provider,filters.paymentMethod]);
+
+  useEffect(()=>{
+    if(view!=="charges"&&view!=="delinquent")return;
+    let lastDay=today();
+    const checkDay=()=>{
+      const day=today();
+      if(day!==lastDay&&document.visibilityState==='visible'){
+        lastDay=day;
+        void load();
+      }
+    };
+    const timer=window.setInterval(checkDay,30000);
+    document.addEventListener('visibilitychange',checkDay);
+    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',checkDay);};
+  },[view,filters]);
 
   async function chargeAction(id:number,action:"issue"|"reconcile"|"cancel"){
     if(busy)return;setBusy(true);setError("");
@@ -125,7 +143,8 @@ function FinanceDashboard({data,tenants,onProfile}:{data:any;tenants:any[];onPro
 }
 
 function Charges({rows,tenants,filters,setFilters,onAction,onProfile,onEmail,onHistory,onAdjust,onManualPayment,busy}:{rows:any[];tenants:any[];filters:any;setFilters:(x:any)=>void;onAction:(id:number,a:any)=>void;onProfile:(id:number)=>void;onEmail:(c:any)=>void;onHistory:(c:any)=>void;onAdjust:(c:any)=>void;onManualPayment:(c:any)=>void;busy:boolean}){
-  const [quickView,setQuickView]=useState<"ACTIVE"|"ATTENTION"|"PAID"|"CANCELED"|"ALL">("ACTIVE");
+  const [quickView,setQuickView]=useState<"ACTIVE"|"ATTENTION"|"PAID"|"CANCELED"|"ALL">(()=>filters.status==='OVERDUE'?'ATTENTION':'ACTIVE');
+  useEffect(()=>{if(filters.status==='OVERDUE')setQuickView("ATTENTION");},[filters.status]);
   const [search,setSearch]=useState("");
   const summary=useMemo(()=>rows.reduce((acc,c)=>{
     if(["DRAFT","ISSUING","OPEN"].includes(c.status))acc.open+=1;
@@ -171,14 +190,25 @@ function Charges({rows,tenants,filters,setFilters,onAction,onProfile,onEmail,onH
 
     <div className="panel finance-filters finance-filters-charges"><label>Cliente<select value={filters.tenantId} onChange={e=>setFilters({...filters,tenantId:e.target.value})}><option value="">Todos</option>{tenants.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Tipo<select value={filters.type} onChange={e=>setFilters({...filters,type:e.target.value})}><option value="">Todos</option><option value="MONTHLY">Mensalidade</option><option value="IMPLEMENTATION">Implantação</option><option value="AD_HOC">Avulsa</option></select></label><label>Provedor<select value={filters.provider} onChange={e=>setFilters({...filters,provider:e.target.value})}><option value="">Todos</option><option value="CORA">Cora</option><option value="EFI">Efí Bank</option><option value="MERCADO_PAGO">Mercado Pago</option></select></label><label>Método<select value={filters.paymentMethod} onChange={e=>setFilters({...filters,paymentMethod:e.target.value})}><option value="">Todos</option><option value="HYBRID">Boleto + Pix</option><option value="PIX">Pix</option><option value="BOLETO">Boleto</option></select></label><label>Status<select value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}><option value="">Todos</option>{Object.entries(statusLabel).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
 
-    <div className="panel finance-charge-toolbar"><div className="finance-quick-filters">{quickViews.map(item=><button key={item.key} type="button" className={quickView===item.key?"active":""} title={item.help} onClick={()=>setQuickView(item.key)}><span>{item.label}</span><b>{item.count}</b></button>)}</div><div className="finance-toolbar-right"><label className="finance-search-field"><span>Buscar cobrança</span><input placeholder="Pagador, descrição, CPF/CNPJ ou ID do provedor" value={search} onChange={e=>setSearch(e.target.value)}/></label><button className="ghost" type="button" onClick={resetView} disabled={!search&&!hasServerFilters&&quickView==="ACTIVE"}>Limpar visão</button></div></div>
+    <div className="panel finance-charge-toolbar"><div className="finance-quick-filters">{quickViews.map(item=><button key={item.key} type="button" className={quickView===item.key?"active":""} title={item.help} onClick={()=>{setQuickView(item.key);if(filters.status==="OVERDUE"&&item.key!=="ATTENTION")setFilters({...filters,status:""});}}><span>{item.label}</span><b>{item.count}</b></button>)}</div><div className="finance-toolbar-right"><label className="finance-search-field"><span>Buscar cobrança</span><input placeholder="Pagador, descrição, CPF/CNPJ ou ID do provedor" value={search} onChange={e=>setSearch(e.target.value)}/></label><button className="ghost" type="button" onClick={resetView} disabled={!search&&!hasServerFilters&&quickView==="ACTIVE"}>Limpar visão</button></div></div>
 
-    <div className="finance-results-note">Exibindo <strong>{visibleRows.length}</strong> de <strong>{rows.length}</strong> cobranças. Por padrão, a tela abre focada em <strong>a vencer / em aberto</strong> para evitar mistura com canceladas e históricas.</div>
+    {rows.some(c=>c.overdue)&&<div className="finance-results-note" role="status">
+      <strong>{rows.filter(c=>c.overdue).length} boleto(s) em atraso</strong> · {rows.filter(c=>c.overdue).every(c=>c.overdue.estimatedTotal!=null)?'Total estimado hoje '+money(rows.reduce((sum,c)=>sum+(c.overdue?.estimatedTotal??0),0)):'Encargos disponíveis em cada boleto'}
+      {' '}<button className="secondary compact" onClick={()=>setQuickView("ATTENTION")}>Ver em atenção</button>
+    </div>}
+    <div className="finance-results-note">Exibindo <strong>{visibleRows.length}</strong> de <strong>{rows.length}</strong> cobranças. Use os filtros para consultar outras situações.</div>
 
     <div className="panel table-panel finance-list-panel"><div className="table-wrap"><table className="finance-table finance-responsive-table"><thead><tr><th>Pagador / cobrança</th><th>Tipo</th><th>Provedor / método</th><th>Valor</th><th>Vencimento</th><th>Status</th><th>Ações</th></tr></thead><tbody>{visibleRows.map(c=>{
       const canSend=Boolean(c.provider_charge_id||c.provider_payment_url||c.provider_pdf_url||c.digitable_line||c.pix_copy_paste);
       const rowClass=`finance-charge-row charge-${String(c.status||"").toLowerCase()}`;
-      return <tr key={c.id} className={rowClass}><td data-label="Pagador" className="finance-primary"><strong>{c.payer_name||c.commercial_customer_name||c.tenant_name||"Pagador não identificado"}</strong><small>{c.payer_source==="EXTERNAL"?"Pagador avulso":c.product_subscription_id?`${c.commercial_customer_name||"Cliente comercial"}${c.product_name?` · ${c.product_name}`:""}`:c.tenant_name||"Cliente SaaS"} · {c.payer_document?formatCpfCnpj(c.payer_document):"sem documento"}</small><small>{c.description}</small></td><td data-label="Tipo"><strong>{typeLabel[c.type]||c.type}</strong></td><td data-label="Provedor"><strong>{providerLabels[c.provider]||c.provider}</strong><small>{methodLabel[c.requested_payment_method]||c.requested_payment_method||"—"}</small></td><td data-label="Valor"><strong>{money(c.amount)}</strong>{Number(c.discount_amount||0)>0&&<small>Desconto pontual {money(c.discount_amount)}</small>}{c.reissued_from_charge_id&&<small>Reemitida da #{c.reissued_from_charge_id}</small>}</td><td data-label="Vencimento"><strong>{brDate(c.due_date)}</strong></td><td data-label="Status"><Badge tone={statusTone(c.status) as any}>{statusLabel[c.status]||c.status}</Badge>{c.has_active_exception&&<small className="finance-exception">Liberação ativa</small>}{c.last_delivery_status&&<small>E-mail: {c.last_delivery_status}</small>}{c.status==="FAILED"&&c.failure_message&&<small className="finance-error-detail" role="alert">{c.failure_message}</small>}</td><td data-label="Ações" className="finance-actions-cell"><div className="finance-actions">{c.tenant_id&&<button className="ghost" onClick={()=>onProfile(Number(c.tenant_id))}>Cliente</button>}{["DRAFT","FAILED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"issue")}>Emitir</button>}{["ISSUING","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"reconcile")}>Reconciliar</button>}{c.provider_payment_url&&<a className="ghost" href={c.provider_payment_url} target="_blank" rel="noreferrer">Pagamento</a>}{c.provider_pdf_url&&c.provider!=="MERCADO_PAGO"&&<button className="ghost" onClick={()=>download(`/saas/finance/charges/${c.id}/pdf`,`boleto-${c.id}.pdf`)}>Boleto</button>}{canSend&&<button className="ghost" onClick={()=>onEmail(c)}>Reenviar por e-mail</button>}<button className="ghost" onClick={()=>onHistory(c)}>Histórico</button>{["OPEN","OVERDUE"].includes(c.status) && ["BOLETO","HYBRID"].includes(c.requested_payment_method) && ["CORA","EFI","MERCADO_PAGO"].includes(c.provider) && c.provider_charge_id && !c.replaced_by_charge_id && <button className="secondary" disabled={busy} onClick={() => onManualPayment(c)}>Dar baixa no boleto</button>}{["DRAFT","FAILED","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="ghost" disabled={busy} onClick={()=>onAdjust(c)}>Ajustar / reemitir</button>}{!["PAID","CANCELED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="danger" disabled={busy} onClick={()=>onAction(c.id,"cancel")}>Cancelar</button>}</div></td></tr>;
+      return <tr key={c.id} className={rowClass}><td data-label="Pagador" className="finance-primary"><strong>{c.payer_name||c.commercial_customer_name||c.tenant_name||"Pagador não identificado"}</strong><small>{c.payer_source==="EXTERNAL"&&!c.product_subscription_id?"Pagador avulso":c.product_subscription_id?`${c.commercial_customer_name||"Cliente comercial"}${c.product_name?` · ${c.product_name}`:""}`:c.tenant_name||"Cliente SaaS"} · {c.payer_document?formatCpfCnpj(c.payer_document):"sem documento"}</small><small>{c.description}</small></td><td data-label="Tipo"><strong>{typeLabel[c.type]||c.type}</strong></td><td data-label="Provedor"><strong>{providerLabels[c.provider]||c.provider}</strong><small>{methodLabel[c.requested_payment_method]||c.requested_payment_method||"—"}</small></td><td data-label="Valor">{c.overdue?.estimatedTotal!=null?<div className="charge-estimate">
+        <strong style={{color:"#a34816"}}>{money(c.overdue.estimatedTotal)}</strong>
+        <small>Estimativa em {brDate(c.overdue.asOf)} · {c.overdue.days} {c.overdue.days===1?'dia':'dias'} de atraso</small>
+        <details><summary>Ver cálculo</summary>
+          <small>Original {money(c.amount)}</small><small>Multa única {money(c.overdue.fine)}</small>
+          <small>Juros {money(c.overdue.interest)} ({Number(c.overdue.monthlyRate).toLocaleString('pt-BR')}% ao mês)</small>
+          <small>Juros proporcionais aos dias corridos, com base em 30 dias. O banco confirma o valor no pagamento.</small>
+        </details></div>:<><strong>{money(c.amount)}</strong>{c.overdue&&<small>{c.overdue.days} dia(s) de atraso · Valor original. Consulte o banco para confirmar os encargos.</small>}</>}{Number(c.discount_amount||0)>0&&<small>Desconto pontual {money(c.discount_amount)}</small>}{c.reissued_from_charge_id&&<small>Reemitida da #{c.reissued_from_charge_id}</small>}</td><td data-label="Vencimento"><strong>{brDate(c.due_date)}</strong></td><td data-label="Status"><Badge tone={statusTone(c.status) as any}>{statusLabel[c.status]||c.status}</Badge>{c.has_active_exception&&<small className="finance-exception">Liberação ativa</small>}{c.last_delivery_status&&<small>E-mail: {c.last_delivery_status}</small>}{c.status==="FAILED"&&c.failure_message&&<small className="finance-error-detail" role="alert">{c.failure_message}</small>}</td><td data-label="Ações" className="finance-actions-cell"><div className="finance-actions">{c.tenant_id&&<button className="ghost" onClick={()=>onProfile(Number(c.tenant_id))}>Cliente</button>}{["DRAFT","FAILED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"issue")}>Emitir</button>}{["ISSUING","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"reconcile")}>Reconciliar</button>}{c.provider_payment_url&&<a className="ghost" href={c.provider_payment_url} target="_blank" rel="noreferrer">Pagamento</a>}{c.provider_pdf_url&&c.provider!=="MERCADO_PAGO"&&<button className="ghost" onClick={()=>download(`/saas/finance/charges/${c.id}/pdf`,`boleto-${c.id}.pdf`)}>Boleto</button>}{canSend&&<button className="ghost" onClick={()=>onEmail(c)}>Reenviar por e-mail</button>}<button className="ghost" onClick={()=>onHistory(c)}>Histórico</button>{["OPEN","OVERDUE"].includes(c.status) && ["BOLETO","HYBRID"].includes(c.requested_payment_method) && ["CORA","EFI","MERCADO_PAGO"].includes(c.provider) && c.provider_charge_id && !c.replaced_by_charge_id && <button className="secondary" disabled={busy} onClick={() => onManualPayment(c)}>Dar baixa no boleto</button>}{["DRAFT","FAILED","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="ghost" disabled={busy} onClick={()=>onAdjust(c)}>Ajustar / reemitir</button>}{!["PAID","CANCELED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="danger" disabled={busy} onClick={()=>onAction(c.id,"cancel")}>Cancelar</button>}</div></td></tr>;
     })}{visibleRows.length===0&&<tr className="finance-empty-row"><td colSpan={7}><Empty>Nenhuma cobrança encontrada para esta visão.</Empty></td></tr>}</tbody></table></div></div></>;
 }
 

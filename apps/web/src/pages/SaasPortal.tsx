@@ -26,7 +26,7 @@ const sections:Record<string,{label:string;icon:string;group:string}>={
   "commercial-customers":{label:"Clientes Comerciais",icon:"users",group:"Comercial"},
   products:{label:"Produtos",icon:"plans",group:"Comercial"},
   "product-subscriptions":{label:"Assinaturas por Produto",icon:"subscription",group:"Comercial"},
-  "movyo-integration":{label:"Integração Movyo",icon:"subscription",group:"Comercial"},
+  "movyo-integration":{label:"Integração MV Sistemas",icon:"subscription",group:"Comercial"},
   plans:{label:"Planos",icon:"plans",group:"Comercial"},
   subscriptions:{label:"Assinaturas e Recursos",icon:"subscription",group:"Comercial"},
   proposals:{label:"Propostas Comerciais",icon:"proposal",group:"Negociações"},
@@ -73,12 +73,19 @@ export default function SaasPortal({logout,firstAccessGuide}:{logout:()=>void;fi
 function Overview(){
   const r=useResource("/saas/dashboard");
   const finance=r.data?.finance||{};
+  useEffect(()=>{
+    if(!finance.overdueCount)return;
+    const date=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
+    const loaded=date();
+    const timer=setInterval(()=>{if(loaded!==date()){clearInterval(timer);void r.reload();}},30000);
+    return ()=>clearInterval(timer);
+  },[r.data]);
   const productMetrics=r.data?.productMetrics||{};
   const financeCards=[
     {label:"MRR total",value:money(productMetrics.mrrTotal??r.data?.monthly),detail:"Receita recorrente contratada em todos os produtos",icon:"subscription",tone:"teal",href:"#saas/product-subscriptions"},
     {label:"Recebido no mês",value:money(finance.receivedMonth),detail:"Pagamentos confirmados no mês",icon:"check",tone:"green",href:"#saas/finance-receipts"},
     {label:"A receber",value:money(finance.openAmount),detail:`${finance.openCount||0} cobrança(s) em aberto`,icon:"finance",tone:"blue",href:"#saas/finance-charges"},
-    {label:"Vencido",value:money(finance.overdueAmount),detail:`${finance.overdueTenants||0} cliente(s) · ${finance.overdueCount||0} cobrança(s)`,icon:"occurrences",tone:"red",href:"#saas/finance-delinquent"},
+    {label:"Vencido",value:money(finance.estimatedOverdue??finance.overdueAmount),detail:finance.estimatedOverdue!=null?`Estimativa de hoje · Original ${money(finance.overdueAmount)}`:`${finance.overdueTenants||0} cliente(s) · ${finance.overdueCount||0} cobrança(s)`,icon:"occurrences",tone:"red",href:"#saas/finance-charges?status=OVERDUE"},
   ];
   const health=[
     {label:"Clientes ativos",value:r.data?.counts.active||0,icon:"users",tone:"green"},
@@ -99,13 +106,19 @@ function Overview(){
       <section className="commercial-finance-kpis" aria-label="Resultado financeiro">{financeCards.map(card=><a className={`commercial-finance-kpi metric-${card.tone}`} href={card.href} key={card.label}><span className="commercial-finance-kpi-icon"><Icon name={card.icon} size={21}/></span><span><small>{card.label}</small><strong>{card.value}</strong><em>{card.detail}</em></span></a>)}</section>
       <section className="commercial-product-kpis" aria-label="MRR por produto">{[
         {code:"PONTO_CERTO",label:"MRR Ponto Certo",value:productMetrics.mrrPontoCerto},
-        {code:"MOVYO",label:"MRR Movyo",value:productMetrics.mrrMovyo},
+        {code:"MOVYO",label:"MRR MV Sistemas",value:productMetrics.mrrMovyo},
         {code:"PAYHUB",label:"MRR PayHub",value:productMetrics.mrrPayHub},
       ].map(product=>{const stats=(productMetrics.products||[]).find((p:any)=>p.productCode===product.code)||{};return <a href={`#saas/product-subscriptions?product=${product.code}`} className="commercial-product-kpi" key={product.code}><span><small>{product.label}</small><strong>{money(product.value)}</strong></span><div><em>Ativas <b>{stats.active||0}</b></em><em>Em atraso <b>{stats.pastDue||0}</b></em><em>Bloqueadas <b>{stats.blocked||0}</b></em></div></a>})}</section>
+      <nav className="catalog-shortcuts" aria-label="Atalhos comerciais">
+        <a href="#saas/products">Planos e preços</a>
+        <a href="#saas/products?product=MOVYO">Simular NFC-e</a>
+        <a href="#saas/product-subscriptions?product=PAYHUB">Assinaturas PayHub</a>
+        <a href="#saas/finance-charges?status=OVERDUE">Boletos vencidos</a>
+      </nav>
       <section className="commercial-health-section"><div className="commercial-section-head"><div><span className="commercial-kicker">Saúde do SaaS</span><h2>Operação da carteira</h2></div><span className="commercial-health-caption">{r.data?.counts.clients||0} clientes cadastrados</span></div><div className="commercial-health-grid">{health.map(card=><article className={`commercial-health-card metric-${card.tone}`} key={card.label}><span className="commercial-health-icon"><Icon name={card.icon} size={17}/></span><div><strong>{card.value}</strong><small>{card.label}</small></div></article>)}</div></section>
       <div className="commercial-dashboard-grid commercial-executive-grid"><section className="commercial-panel"><div className="commercial-panel-head"><div><span className="commercial-kicker">Carteira</span><h2>Distribuição por plano</h2></div><a href="#saas/plans">Gerenciar planos</a></div>{r.data?.plans?.length?<div className="commercial-plan-distribution">{r.data.plans.map((p:any)=>{const total=Math.max(1,Number(r.data?.counts.clients||0));const pct=Math.round((Number(p.clients||0)/total)*100);return <div className="commercial-plan-row" key={p.id}><div><strong>{p.name}</strong><span>{p.clients} cliente{Number(p.clients)===1?"":"s"}</span></div><div className="commercial-progress"><i style={{width:`${pct}%`}}/></div><b>{pct}%</b></div>})}</div>:<div className="commercial-empty"><div className="commercial-empty-icon"><Icon name="plans" size={24}/></div><strong>Nenhum cliente contratado</strong><p>A distribuição aparecerá conforme os contratos forem ativados.</p></div>}</section>
       <section className="commercial-panel"><div className="commercial-panel-head"><div><span className="commercial-kicker">Funil comercial</span><h2>Negociações</h2></div><a href="#saas/proposals">Ver propostas</a></div><div className="commercial-funnel"><a href="#saas/proposals"><span>Em aberto</span><strong>{r.data?.proposals.open||0}</strong></a><a href="#saas/proposals"><span>Aprovadas</span><strong>{r.data?.proposals.approved||0}</strong></a><a href="#saas/proposals"><span>Convertidas</span><strong>{r.data?.proposals.converted||0}</strong></a><a href="#saas/proposals"><span>Expiradas</span><strong>{r.data?.proposals.expired||0}</strong></a><a href="#saas/contracts"><span>Aguardando assinatura</span><strong>{r.data?.contracts.awaiting_signature||0}</strong></a></div></section></div>
-      <section className="commercial-panel commercial-attention"><div className="commercial-panel-head"><div><span className="commercial-kicker">Prioridades</span><h2>Atenção necessária</h2></div><a href="#saas/finance-delinquent">Ver inadimplentes</a></div>{attention.length?<div className="commercial-attention-list">{attention.map((item:any,index:number)=><a href={item.href||"#saas/finance-delinquent"} key={`${item.kind}-${item.chargeId||index}`}><span className={`commercial-attention-dot ${item.kind==="BLOCKED"?"critical":item.kind==="OVERDUE"?"warning":"neutral"}`}/><span><strong>{item.tenantName}</strong><small>{item.label}{item.date?` · vencimento ${String(item.date).slice(0,10).split("-").reverse().join("/")}`:""}</small></span>{item.amount!=null&&<b>{money(item.amount)}</b>}<Icon name="arrow" size={16}/></a>)}</div>:<div className="commercial-empty compact-empty"><strong>Nenhuma pendência crítica</strong><p>Financeiro e pipeline comercial sem itens prioritários neste momento.</p></div>}</section>
+      <section className="commercial-panel commercial-attention"><div className="commercial-panel-head"><div><span className="commercial-kicker">Prioridades</span><h2>Atenção necessária</h2></div><a href="#saas/finance-delinquent">Ver inadimplentes</a></div>{attention.length?<div className="commercial-attention-list">{attention.map((item:any,index:number)=><a href={item.href||"#saas/finance-delinquent"} key={`${item.kind}-${item.chargeId||index}`}><span className={`commercial-attention-dot ${item.kind==="BLOCKED"?"critical":item.kind==="OVERDUE"?"warning":"neutral"}`}/><span><strong>{item.tenantName}</strong><small>{item.label}{item.estimatedTotal!=null?' · Estimativa de hoje':''}{item.date?` · vencimento ${String(item.date).slice(0,10).split("-").reverse().join("/")}`:""}</small></span>{item.amount!=null&&<b>{money(item.estimatedTotal??item.amount)}</b>}<Icon name="arrow" size={16}/></a>)}</div>:<div className="commercial-empty compact-empty"><strong>Nenhuma pendência crítica</strong><p>Financeiro e pipeline comercial sem itens prioritários neste momento.</p></div>}</section>
     </ResourceState>
   </>;
 }

@@ -1,3 +1,4 @@
+import {overdueBreakdown} from './overdue-breakdown.js';
 import { BRASILIA_NOW_SQL } from "../utils/db-time.js";
 
 export type SaasDashboardAttention={
@@ -9,6 +10,7 @@ export type SaasDashboardAttention={
   chargeId:number;
   label:string;
   amount:number;
+  estimatedTotal?:number|null;
   date:string;
   href:string;
 };
@@ -21,6 +23,7 @@ export type SaasDashboardFinance={
   overdueCount:number;
   overdueTenants:number;
   blockedTenants:number;
+  estimatedOverdue?:number;
   attention:SaasDashboardAttention[];
 };
 
@@ -64,6 +67,26 @@ export async function loadSaasDashboardFinance(executor:{query:any}):Promise<Saa
     LEFT JOIN product_subscriptions ps ON ps.id=fc.product_subscription_id
   `);
   const summary=normalizeFinanceSummary(summaryRows[0]||{});
+  const estimates=new Map<number,number>();
+  let estimatedOverdue:number|undefined;
+  if (summary.overdueCount>0) {
+    const [invoices]=await executor.query(`
+      SELECT id,provider,status,requested_payment_method,due_date,amount,
+        DATE_FORMAT(${BRASILIA_NOW_SQL}, '%Y-%m-%d') AS today,
+        CASE WHEN provider='CORA' AND JSON_VALID(provider_payload_json)
+        THEN JSON_OBJECT('payment_terms',JSON_EXTRACT(provider_payload_json,'$.payment_terms'),
+          'total_amount',JSON_EXTRACT(provider_payload_json,'$.total_amount'),
+          'total_paid',JSON_EXTRACT(provider_payload_json,'$.total_paid')) END AS provider_payload_json
+      FROM financial_charges WHERE status='OVERDUE'`);
+    let total=0, complete=invoices.length===summary.overdueCount;
+    for(const row of invoices) {
+      const estimate=overdueBreakdown(row,row.today);
+      if (estimate?.estimatedTotal==null) {complete=false;break;}
+      estimates.set(Number(row.id),estimate.estimatedTotal);
+      total+=Math.round(estimate.estimatedTotal*100);
+    }
+    if(complete)estimatedOverdue=total/100;
+  }
   const [attentionRows]=await executor.query(`
     SELECT fc.id AS charge_id,fc.tenant_id,fc.product_subscription_id,COALESCE(t.name,cc.legal_name,'Cliente') AS tenant_name,cp.name AS product_name,fc.description,fc.amount,fc.due_date,
       CASE WHEN fc.status IN ('OPEN','OVERDUE') AND fc.block_at<=DATE(${BRASILIA_NOW_SQL}) AND (
@@ -96,10 +119,11 @@ export async function loadSaasDashboardFinance(executor:{query:any}):Promise<Saa
     chargeId:Number(row.charge_id),
     label:Boolean(row.blocking)?"Acesso bloqueado por inadimplência":String(row.description||"Cobrança vencida"),
     amount:Number(row.amount||0),
+    estimatedTotal:estimates.get(Number(row.charge_id)),
     date:String(row.due_date||""),
-    href:row.tenant_id?`#saas/finance-charges?tenant=${Number(row.tenant_id)}`:"#saas/finance-charges",
+    href:estimates.has(Number(row.charge_id))?"#saas/finance-charges?status=OVERDUE":row.tenant_id?`#saas/finance-charges?tenant=${Number(row.tenant_id)}`:"#saas/finance-charges",
   }));
-  return {...summary,attention};
+  return {...summary,attention,...(estimatedOverdue===undefined?{}:{estimatedOverdue})};
 }
 
 export type SaasDashboardProductRow={

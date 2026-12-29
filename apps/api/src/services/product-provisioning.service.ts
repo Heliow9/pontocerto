@@ -78,7 +78,7 @@ async function prepareMovyoIntent(contractId:number,actorUserId:number){
     const dueDate=firstProductDueDate(startsAt,c.due_day||commercial.dueDay||10),graceUntil=addCalendarDays(dueDate,graceDays);
     let subscriptionId=c.product_subscription_id==null?null:Number(c.product_subscription_id);
     if(!subscriptionId){
-      const metadata={source:'commercial-contract',contractId:Number(c.id),proposalId:Number(c.proposal_id)};
+      const metadata={source:'commercial-contract',mvNfceTier:readJson(c.features_json,{}).mvNfceTier,contractId:Number(c.id),proposalId:Number(c.proposal_id)};
       const [insert]: any=await conn.query(`INSERT INTO product_subscriptions(commercial_customer_id,product_id,product_plan_id,tenant_id,external_source,external_account_id,billing_source,status,monthly_price,discount_percent,starts_at,current_period_start,current_period_end,next_due_date,billing_provider,billing_method,grace_days,auto_block,first_cycle_prorata_enabled,blocked_at,grace_until,metadata_json,created_at,updated_at)
         VALUES(?,?,?,NULL,NULL,NULL,'PONTO_CERTO','PROVISIONING',?,?,?,?,?,?,NULL,NULL,?,?,1,NULL,?,?,${BRASILIA_NOW_SQL},${BRASILIA_NOW_SQL})`,[
           c.commercial_customer_id,c.product_id,c.product_plan_id,Number(c.price_monthly||c.catalog_monthly_price||0),discountPercent,`${startsAt} 00:00:00`,`${startsAt} 00:00:00`,`${dueDate} 23:59:59`,dueDate,graceDays,Number(c.default_auto_block??1),`${graceUntil} 23:59:59`,json(metadata)
