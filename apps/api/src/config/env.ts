@@ -50,6 +50,7 @@ const schema = z.object({
   MYSQL_PASSWORD: z.string(),
   JWT_SECRET: z.string().min(16),
   JWT_EXPIRES_IN: z.string().default("8h"),
+  FINANCIAL_MAIL_PUBLIC_URL: z.string().url().optional(),
   CORS_ORIGINS: z.string().default("http://localhost:5173,http://localhost:8081"),
   MAPBOX_ACCESS_TOKEN: z.preprocess(emptyToUndefined, z.string().optional()),
   SELFIE_STORAGE_DIR: z.string().default("./storage/selfies"),

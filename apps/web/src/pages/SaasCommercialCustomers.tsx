@@ -1,3 +1,4 @@
+import {LicenseManager} from './LicenseManager';
 import {useEffect,useState} from 'react';
 import {api} from '../api';
 import {PageHeader,Badge,Empty} from '../components/Ui';
@@ -16,6 +17,7 @@ const toForm=(row:any)=>({
 
 export function SaasCommercialCustomers(){
   const [rows,setRows]=useState<any[]>([]),[open,setOpen]=useState(false),[editingId,setEditingId]=useState<number|null>(null),[form,setForm]=useState<any>(empty),[error,setError]=useState(''),[saving,setSaving]=useState(false);
+  const [license,setLicense]=useState<any>(null);
   const load=()=>api.get('/saas/commercial-customers').then(r=>setRows(r.data));
   useEffect(()=>{void load();},[]);
 
@@ -28,15 +30,15 @@ export function SaasCommercialCustomers(){
     try{
       const payload={...form,personType:String(form.document).replace(/\D/g,'').length===11?'PF':'PJ'};
       if(editingId)await api.put(`/saas/commercial-customers/${editingId}`,payload);
-      else await api.post('/saas/commercial-customers',payload);
+      else setLicense((await api.post('/saas/commercial-customers',payload)).data);
       setOpen(false);setEditingId(null);setForm({...empty});setError('');await load();
     }catch(err){setError(apiMessage(err));}
     finally{setSaving(false);}
   }
 
-  return <><PageHeader title="Clientes Comerciais" subtitle="Cadastro único para clientes que podem contratar Ponto Certo, Movyo e outros produtos." action={<button className="primary" onClick={openNew}>+ Novo cliente comercial</button>}/>
-  <div className="panel table-panel">{rows.length===0?<Empty>Nenhum cliente comercial cadastrado.</Empty>:<div className="table-wrap"><DataTable><thead><tr><th>Cliente</th><th>Documento</th><th>Financeiro</th><th>Produtos</th><th>MRR</th><th>Status</th><th>Ações</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><strong>{r.legal_name}</strong><div className="muted">{r.trade_name||r.email||''}</div></td><td>{r.document||'—'}</td><td>{r.financial_contact_email||r.email||'—'}</td><td>{r.subscriptions_count}</td><td>{Number(r.mrr||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</td><td><Badge tone={r.status==='ACTIVE'?'success':'warning'}>{r.status}</Badge></td><td><button type="button" onClick={()=>openEdit(r)}>Editar</button></td></tr>)}</tbody></DataTable></div>}</div>
-  {open&&<Modal title={editingId?'Editar cliente comercial':'Novo cliente comercial'} onClose={close} wide><form className="form-grid" onSubmit={save}>{error&&<div className="error span-2">{error}</div>}
+  return <><PageHeader title="Clientes Comerciais" subtitle="Cadastre a empresa e use Licenças para liberar um teste do MV Sistemas ou vincular o PayHub." action={<button className="primary" onClick={openNew}>+ Novo cliente comercial</button>}/>
+  <div className="panel table-panel">{rows.length===0?<Empty>Nenhum cliente comercial cadastrado.</Empty>:<div className="table-wrap"><DataTable><thead><tr><th>Cliente</th><th>Documento</th><th>Financeiro</th><th>Produtos</th><th>MRR</th><th>Status</th><th>Ações</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><strong>{r.legal_name}</strong><div className="muted">{r.trade_name||r.email||''}</div></td><td>{r.document||'—'}</td><td>{r.financial_contact_email||r.email||'—'}</td><td>{r.subscriptions_count}</td><td>{Number(r.mrr||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</td><td><Badge tone={r.status==='ACTIVE'?'success':'warning'}>{r.status}</Badge></td><td><button type="button" onClick={()=>openEdit(r)}>Editar</button> <button className="secondary compact" type="button" onClick={()=>setLicense(r)}>Licenças</button></td></tr>)}</tbody></DataTable></div>}</div>
+  {license&&<LicenseManager customer={license} close={()=>setLicense(null)} refresh={load}/>}{open&&<Modal title={editingId?'Editar cliente comercial':'Novo cliente comercial'} onClose={close} wide><form className="form-grid" onSubmit={save}>{error&&<div className="error span-2">{error}</div>}
     <label>Razão social / Nome<input required value={form.legalName} onChange={e=>setForm({...form,legalName:e.target.value})}/></label>
     <label>Nome fantasia<input value={form.tradeName} onChange={e=>setForm({...form,tradeName:e.target.value})}/></label>
     <label>CPF/CNPJ<MaskedInput mask="cpfCnpj" value={form.document} onChange={document=>setForm({...form,document})}/></label>

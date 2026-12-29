@@ -18,3 +18,13 @@ test('destinatário padrão vem do snapshot e override manual prevalece',()=>{
   assert.equal(resolveChargeRecipient(charge as any),'financeiro@example.com');
   assert.equal(resolveChargeRecipient(charge as any,'cobranca@example.com'),'cobranca@example.com');
 });
+
+test('PayHub identifica o produto da licença e rastreia apenas envios novos',()=>{
+ const link='https://example.org/api/mail/cobranca/'+'c'.repeat(64);
+ const msg=buildFinancialChargeEmailContent({...charge,subscription_code:'PAYHUB',product_code:'PONTO_CERTO'},link);
+ assert.match(msg.subject,/PayHub/);
+ assert.match(msg.html,/>PayHub</);
+ assert.doesNotMatch(msg.html+msg.text,/ponto certo|gestão de ponto/i);
+ assert.ok(msg.html.includes(link+'/confirmar')&&msg.html.includes(link+'/abertura.gif'));
+ assert.doesNotMatch(buildFinancialChargeEmailContent(charge).html,/abertura.gif/);
+});

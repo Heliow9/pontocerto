@@ -24,6 +24,7 @@ export async function syncSubscriptionOperationalState(subscriptionId:number,rea
   const s:any=await getProductSubscription(subscriptionId);
   const productCode=String(s.product_code).toUpperCase();
   if(!['MOVYO','PAYHUB'].includes(productCode))return{skipped:true,reason:'PRODUCT_NOT_EXTERNAL'};
+  if(s.billing_source==='TRIAL')return{skipped:true,reason:'TRIAL_MANAGED_BY_MV'};
   if(!s.external_account_id)return{skipped:true,reason:'EXTERNAL_ACCOUNT_MISSING'};
   if(productCode==='PAYHUB'){
     let meta:any={};try{meta=typeof s.metadata_json==='string'?JSON.parse(s.metadata_json):s.metadata_json||{};}catch{}
