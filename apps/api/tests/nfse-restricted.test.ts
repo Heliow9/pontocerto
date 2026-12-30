@@ -51,8 +51,11 @@ test("DPS de homologação assinada, por assinatura e tomador",()=>{
     const charge={...row,subscription_code:product};
     const {id,xml}=buildDps(config,charge,{...form,product,description:"Mensalidade de utilização · Exemplo & teste <A>"},1,a1,now);
     const bytes=gunzipSync(Buffer.from(JSON.parse(encodeDps(xml)).dpsXmlGZipB64,"base64"));
-    assert.ok(bytes.toString("utf8").startsWith('<?xml version="1.0" encoding="UTF-8"?><DPS '));
-    assert.equal(new TextDecoder("utf-8",{fatal:true}).decode(bytes),xml);
+    const transmitted=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+    assert.ok(transmitted.startsWith('<?xml version="1.0" encoding="UTF-8"?><DPS '));
+    assert.equal(transmitted,xml);
+    const doc=new DOMParser().parseFromString(transmitted,"application/xml");
+    assert.equal(doc.documentElement?.getAttribute("versao"),"1.02");
     assert.match(xml,/Mensalidade de utilização ·/);
     assert.equal(id.length,45);
     assert.ok(xml.includes("<xLgr>Rua &amp; Exemplo</xLgr>"));
@@ -61,9 +64,9 @@ test("DPS de homologação assinada, por assinatura e tomador",()=>{
     assert.match(xml,/Exemplo &amp; teste &lt;A&gt;/);
     assert.ok(!xml.includes("PRIVATE KEY"));
     const verifier=new SignedXml({publicCert:a1.cert});
-    verifier.loadSignature(new DOMParser().parseFromString(xml,"application/xml").getElementsByTagName("Signature")[0] as any);
-    assert.ok(verifier.checkSignature(xml));
-    if(process.env.NFSE_TEST_XML)writeFileSync(process.env.NFSE_TEST_XML,xml);
+    verifier.loadSignature(doc.getElementsByTagName("Signature")[0] as any);
+    assert.ok(verifier.checkSignature(transmitted));
+    if(process.env.NFSE_TEST_XML)writeFileSync(process.env.NFSE_TEST_XML,bytes);
   }
   assert.throws(()=>buildDps(config,{...row,status:"CANCELED"},form,1,a1,now));
   assert.throws(()=>buildDps(config,{...row,subscription_code:"MOVYO"},form,1,a1,now));

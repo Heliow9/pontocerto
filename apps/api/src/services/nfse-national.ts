@@ -50,7 +50,7 @@ export function buildDps(settings:Settings,c:any,input:Invoice,number:number,a1:
   // A série é exclusiva do aplicativo. O mesmo identificador é usado na consulta após timeout.
   const id="DPS"+city+"2"+cnpj+series+String(number).padStart(15,"0");
   const xml=[
-    '<DPS xmlns="'+ns+'" versao="1.01"><infDPS Id="'+id+'">',
+    '<DPS xmlns="'+ns+'" versao="1.02"><infDPS Id="'+id+'">',
     '<tpAmb>2</tpAmb><dhEmi>'+issued+'</dhEmi><verAplic>PontoCerto_1</verAplic>',
     '<serie>'+series+'</serie><nDPS>'+number+'</nDPS><dCompet>'+input.competence+'</dCompet>',
     '<tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>'+city+'</cLocEmi>',
