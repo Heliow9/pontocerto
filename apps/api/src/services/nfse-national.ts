@@ -74,6 +74,8 @@ export function buildDps(settings:Settings,c:any,input:Invoice,number:number,a1:
 }
 export type Outcome={status:"ISSUED"|"UNKNOWN"|"REJECTED";message:string;accessKey?:string;number?:string;xml?:string};
 const pending:Outcome={status:"UNKNOWN",message:"Sem confirmação. Consulte a mesma declaração novamente."};
+// TSChaveNFSe v1.02 admite letras no documento do emitente e no código aleatório.
+const keyPattern=/^[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/;
 function unpack(encoded:string){
   const xml=gunzipSync(Buffer.from(encoded,"base64"),{maxOutputLength:2_000_000}).toString("utf8");
   if(/<!DOCTYPE/i.test(xml))throw Error();
@@ -82,7 +84,7 @@ function unpack(encoded:string){
   const dps=info.getElementsByTagNameNS(ns,"infDPS")[0];
   const field=(name:string)=>info.getElementsByTagNameNS(ns,name)[0]?.textContent;
   const accessKey=String(info.getAttribute("Id")).replace(/^NFS/,"");
-  if(!["100","107"].includes(field("cStat")||"")||root.namespaceURI!==ns||root.localName!=="NFSe"||field("tpAmb")!=="2"||!/^\d{50}$/.test(accessKey)||!field("nNFSe"))throw Error();
+  if(!["100","107"].includes(field("cStat")||"")||root.namespaceURI!==ns||root.localName!=="NFSe"||field("tpAmb")!=="2"||!keyPattern.test(accessKey)||!field("nNFSe"))throw Error();
   return {id:dps.getAttribute("Id"),number:field("nNFSe")!,xml,accessKey};
 }
 export function encodeDps(xml:string){
@@ -107,17 +109,21 @@ function call(a1:A1,path:string,xml?:string){
 export async function submitDps(a1:A1,id:string,xml?:string,transport=call):Promise<Outcome>{
   if(!/^DPS\d{42}$/.test(id))throw problem("Identificador da DPS inválido.");
   try{
-    let response=await transport(a1,xml?"/nfse":"/dps/"+id,xml);
+    const numberId=id.slice(3);
+    const queryPath="/dps/"+numberId;
+    let response=await transport(a1,xml?"/nfse":queryPath,xml);
     if(xml&&response.status===400&&response.data.tipoAmbiente===2&&response.data.erros?.length){
       const messages=response.data.erros.map((e:any)=>[e.codigo??e.Codigo,e.descricao??e.Descricao,e.complemento??e.Complemento].filter(Boolean).join(" ")).join(" · ");
       if(messages&&!/E0014|duplic|(?:DPS|declaração).{0,100}já (?:foi |existe|informad|utilizad)/i.test(messages)){
         return {status:"REJECTED",message:messages.slice(0,950)||"Declaração rejeitada pela SEFIN."};
       }
-      response=await transport(a1,"/dps/"+id);
+      response=await transport(a1,queryPath);
     }
-    if(response.data?.idDps&&response.data.idDps!==id)return pending;
-    if(response.status===200&&/^\d{50}$/.test(response.data.chaveAcesso)&&!response.data.nfseXmlGZipB64){
-      response=await transport(a1,"/nfse/"+response.data.chaveAcesso);
+    if(response.data?.idDps&&![id,numberId].includes(response.data.idDps))return pending;
+    const key=response.data?.chaveAcesso;
+    if(response.status===200&&!response.data?.nfseXmlGZipB64){
+      if(response.data?.tipoAmbiente!==2||typeof key!=="string"||!keyPattern.test(key))return pending;
+      response=await transport(a1,"/nfse/"+key);
     }
     if([401,403].includes(response.status))return {...pending,message:"Verifique a habilitação do A1 e do emitente na SEFIN. Consulte a DPS novamente."};
     if(![200,201].includes(response.status)){
@@ -125,7 +131,7 @@ export async function submitDps(a1:A1,id:string,xml?:string,transport=call):Prom
       return pending;
     }
     const note=unpack(response.data.nfseXmlGZipB64);
-    if(response.data.tipoAmbiente!==2||note.id!==id||note.accessKey!==response.data.chaveAcesso)return pending;
+    if(response.data.tipoAmbiente!==2||note.id!==id||note.accessKey!==key||note.accessKey!==response.data.chaveAcesso)return pending;
     return {status:"ISSUED",message:"NFS-e autorizada em homologação.",accessKey:note.accessKey,number:note.number,xml:note.xml};
   }catch(e:any){
     if(/CERT|SSL|TLS|UNABLE_TO_VERIFY/i.test(e?.code||""))return {...pending,message:"Falha na conexão segura com a SEFIN. Confira a cadeia e a validade do A1 e consulte a DPS novamente."};

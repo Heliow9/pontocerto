@@ -76,14 +76,39 @@ test("DPS de homologação assinada, por assinatura e tomador",()=>{
 test("Consulta usa a mesma DPS e exige retorno correspondente em teste",async()=>{
   const a1=readA1(pfx,"exemplo",config.cnpj);
   const id="DPS"+"2".repeat(42),chaveAcesso="3".repeat(50);
-  const result=(amb:string)=>({status:201,data:{tipoAmbiente:2,chaveAcesso,nfseXmlGZipB64:gzipSync(
+  const result=(amb:string,chaveAcesso="3".repeat(50))=>({status:201,data:{tipoAmbiente:2,chaveAcesso,nfseXmlGZipB64:gzipSync(
     '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'+chaveAcesso+'"><cStat>107</cStat><nNFSe>34</nNFSe><DPS><infDPS Id="'+id+'"><tpAmb>'+amb+'</tpAmb></infDPS></DPS></infNFSe></NFSe>'
   ).toString("base64")}});
   assert.equal((await submitDps(a1,id,"xml",async()=>result("1"))).status,"UNKNOWN");
   assert.equal((await submitDps(a1,id,"xml",async()=>{throw Error()})).status,"UNKNOWN");
   assert.equal((await submitDps(a1,id,"xml",async()=>({status:400,data:{tipoAmbiente:2,erros:[{codigo:"E0010",descricao:"Série inválida"}]}}))).status,"REJECTED");
+  for(const key of [chaveAcesso,"3".repeat(45)+"V2G73","3".repeat(9)+"A"+"3".repeat(40)]){
+    const paths:string[]=[];
+    const note=await submitDps(a1,id,undefined,async(_,path,body)=>{
+      paths.push(path);
+      assert.equal(body,undefined);
+      if(paths.length===1)return {status:200,data:{tipoAmbiente:2,idDps:id.slice(3),chaveAcesso:key}};
+      return result("2",key);
+    });
+    assert.equal(note.status,"ISSUED");
+    assert.deepEqual(paths,["/dps/"+id.slice(3),"/nfse/"+key]);
+  }
   const paths:string[]=[];
-  const note=await submitDps(a1,id,undefined,async(_,path)=>{paths.push(path);return paths.length===1?{status:200,data:{chaveAcesso}}:result("2")});
-  assert.equal(note.status,"ISSUED");
-  assert.deepEqual(paths,["/dps/"+id,"/nfse/"+chaveAcesso]);
+  const duplicate=await submitDps(a1,id,"xml",async(_,path)=>{
+    paths.push(path);
+    if(paths.length===1)return {status:400,data:{tipoAmbiente:2,erros:[{codigo:"E0014"}]}};
+    if(paths.length===2)return {status:200,data:{tipoAmbiente:2,chaveAcesso}};
+    return result("2");
+  });
+  assert.equal(duplicate.status,"ISSUED");
+  assert.deepEqual(paths,["/nfse","/dps/"+id.slice(3),"/nfse/"+chaveAcesso]);
+  for(const key of ["4".repeat(50),"3".repeat(45)+"/1234"]){
+    let calls=0;
+    const note=await submitDps(a1,id,undefined,async()=>{
+      calls++;
+      return calls===1?{status:200,data:{tipoAmbiente:2,chaveAcesso:key}}:result("2");
+    });
+    assert.equal(note.status,"UNKNOWN");
+    assert.equal(calls,key.includes("/")?1:2);
+  }
 });
