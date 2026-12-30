@@ -69,7 +69,8 @@ export function buildDps(settings:Settings,c:any,input:Invoice,number:number,a1:
     "http://www.w3.org/2000/09/xmldsig#enveloped-signature",canonicalizationAlgorithm
   ],digestAlgorithm:"http://www.w3.org/2001/04/xmlenc#sha256"});
   signature.computeSignature(xml);
-  return {id,xml:signature.getSignedXml()};
+  // A declaração fica fora de infDPS, o elemento assinado. A SEFIN exige a codificação explícita.
+  return {id,xml:'<?xml version="1.0" encoding="UTF-8"?>'+signature.getSignedXml()};
 }
 export type Outcome={status:"ISSUED"|"UNKNOWN"|"REJECTED";message:string;accessKey?:string;number?:string;xml?:string};
 const pending:Outcome={status:"UNKNOWN",message:"Sem confirmação. Consulte a mesma declaração novamente."};
@@ -84,8 +85,11 @@ function unpack(encoded:string){
   if(!["100","107"].includes(field("cStat")||"")||root.namespaceURI!==ns||root.localName!=="NFSe"||field("tpAmb")!=="2"||!/^\d{50}$/.test(accessKey)||!field("nNFSe"))throw Error();
   return {id:dps.getAttribute("Id"),number:field("nNFSe")!,xml,accessKey};
 }
+export function encodeDps(xml:string){
+  return JSON.stringify({dpsXmlGZipB64:gzipSync(Buffer.from(xml,"utf8")).toString("base64")});
+}
 function call(a1:A1,path:string,xml?:string){
-  const body=xml?JSON.stringify({dpsXmlGZipB64:gzipSync(xml).toString("base64")}):undefined;
+  const body=xml?encodeDps(xml):undefined;
   return new Promise<{status:number;data:any}>((resolve,reject)=>{
     const req=request(endpoint+path,{...a1.tls,agent:false,method:body?"POST":"GET",minVersion:"TLSv1.2",
       rejectUnauthorized:true,signal:AbortSignal.timeout(12500),headers:{"Content-Type":"application/json",Accept:"application/json"}},res=>{

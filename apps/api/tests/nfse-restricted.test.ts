@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {generateKeyPairSync,randomBytes} from "node:crypto";
-import {gzipSync} from "node:zlib";
+import {gzipSync,gunzipSync} from "node:zlib";
 import {writeFileSync} from "node:fs";
 import forge from "node-forge";
 import {SignedXml} from "xml-crypto";
 import {DOMParser} from "@xmldom/xmldom";
 import {seal,openA1,readA1} from "../src/services/nfse-a1.js";
-import {buildDps,chargeProduct,invoiceSchema,settingsSchema,submitDps} from "../src/services/nfse-national.js";
+import {buildDps,encodeDps,chargeProduct,invoiceSchema,settingsSchema,submitDps} from "../src/services/nfse-national.js";
 
 const config=settingsSchema.parse({cnpj:"11222333000181",city:"2609600",series:"00001",taxCode:"010101",nbs:"115021000"});
 const row={amount:129.5,status:"PAID",payer_document:"11.444.777/0001-61",payer_name:"A & B <teste>",tenant_id:3};
@@ -49,7 +49,11 @@ test("DPS de homologação assinada, por assinatura e tomador",()=>{
   assert.equal(chargeProduct(row),"PONTO_CERTO");
   for(const product of ["PONTO_CERTO","MOVYO","PAYHUB"] as const){
     const charge={...row,subscription_code:product};
-    const {id,xml}=buildDps(config,charge,{...form,product},1,a1,now);
+    const {id,xml}=buildDps(config,charge,{...form,product,description:"Mensalidade de utilização · Exemplo & teste <A>"},1,a1,now);
+    const bytes=gunzipSync(Buffer.from(JSON.parse(encodeDps(xml)).dpsXmlGZipB64,"base64"));
+    assert.ok(bytes.toString("utf8").startsWith('<?xml version="1.0" encoding="UTF-8"?><DPS '));
+    assert.equal(new TextDecoder("utf-8",{fatal:true}).decode(bytes),xml);
+    assert.match(xml,/Mensalidade de utilização ·/);
     assert.equal(id.length,45);
     assert.ok(xml.includes("<xLgr>Rua &amp; Exemplo</xLgr>"));
     assert.match(xml,/<tpAmb>2<\/tpAmb>/);
