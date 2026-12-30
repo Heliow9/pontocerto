@@ -7,7 +7,7 @@ import forge from "node-forge";
 import {SignedXml} from "xml-crypto";
 import {DOMParser} from "@xmldom/xmldom";
 import {seal,openA1,readA1} from "../src/services/nfse-a1.js";
-import {buildDps,encodeDps,chargeProduct,invoiceSchema,settingsSchema,submitDps} from "../src/services/nfse-national.js";
+import {buildCancellation,cancellationSchema,cancelNote,productionSchema,endpointFor,buildDps,encodeDps,chargeProduct,invoiceSchema,settingsSchema,submitDps} from "../src/services/nfse-national.js";
 
 const config=settingsSchema.parse({cnpj:"11222333000181",city:"2609600",series:"00001",taxCode:"010101",nbs:"115021000"});
 const row={amount:129.5,status:"PAID",payer_document:"11.444.777/0001-61",payer_name:"A & B <teste>",tenant_id:3};
@@ -79,9 +79,9 @@ test("Consulta usa a mesma DPS e exige retorno correspondente em teste",async()=
   const result=(amb:string,chaveAcesso="3".repeat(50))=>({status:201,data:{tipoAmbiente:2,chaveAcesso,nfseXmlGZipB64:gzipSync(
     '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'+chaveAcesso+'"><cStat>107</cStat><nNFSe>34</nNFSe><DPS><infDPS Id="'+id+'"><tpAmb>'+amb+'</tpAmb></infDPS></DPS></infNFSe></NFSe>'
   ).toString("base64")}});
-  assert.equal((await submitDps(a1,id,"xml",async()=>result("1"))).status,"UNKNOWN");
-  assert.equal((await submitDps(a1,id,"xml",async()=>{throw Error()})).status,"UNKNOWN");
-  assert.equal((await submitDps(a1,id,"xml",async()=>({status:400,data:{tipoAmbiente:2,erros:[{codigo:"E0010",descricao:"Série inválida"}]}}))).status,"REJECTED");
+  assert.equal((await submitDps(a1,id,"<tpAmb>2</tpAmb>",async()=>result("1"))).status,"UNKNOWN");
+  assert.equal((await submitDps(a1,id,"<tpAmb>2</tpAmb>",async()=>{throw Error()})).status,"UNKNOWN");
+  assert.equal((await submitDps(a1,id,"<tpAmb>2</tpAmb>",async()=>({status:400,data:{tipoAmbiente:2,erros:[{codigo:"E0010",descricao:"Série inválida"}]}}))).status,"REJECTED");
   for(const key of [chaveAcesso,"3".repeat(45)+"V2G73","3".repeat(9)+"A"+"3".repeat(40)]){
     const paths:string[]=[];
     const note=await submitDps(a1,id,undefined,async(_,path,body)=>{
@@ -94,7 +94,7 @@ test("Consulta usa a mesma DPS e exige retorno correspondente em teste",async()=
     assert.deepEqual(paths,["/dps/"+id.slice(3),"/nfse/"+key]);
   }
   const paths:string[]=[];
-  const duplicate=await submitDps(a1,id,"xml",async(_,path)=>{
+  const duplicate=await submitDps(a1,id,"<tpAmb>2</tpAmb>",async(_,path)=>{
     paths.push(path);
     if(paths.length===1)return {status:400,data:{tipoAmbiente:2,erros:[{codigo:"E0014"}]}};
     if(paths.length===2)return {status:200,data:{tipoAmbiente:2,chaveAcesso}};
@@ -111,4 +111,75 @@ test("Consulta usa a mesma DPS e exige retorno correspondente em teste",async()=
     assert.equal(note.status,"UNKNOWN");
     assert.equal(calls,key.includes("/")?1:2);
   }
+});
+
+test("Produção exige autorização explícita para uma cobrança e mantém o perfil MEI",()=>{
+  const approval={environment:"PRODUCTION",chargeId:26,confirmFiscalIssue:true,invoice:form};
+  assert.ok(productionSchema.safeParse(approval).success);
+  for(const input of [form,{...approval,confirmFiscalIssue:false},{...approval,environment:"TEST"},
+    {...approval,invoice:{...form,confirmed:false}},{...approval,chargeId:0}]){
+    assert.equal(productionSchema.safeParse(input).success,false);
+  }
+  assert.equal(endpointFor(1),"https://sefin.nfse.gov.br/v2");
+  assert.match(endpointFor(2),/restrita/);
+  const a1=readA1(pfx,"exemplo",config.cnpj);
+  const {xml}=buildDps(config,row,form,1,a1,new Date("2026-12-22T15:00:00Z"),1);
+  assert.ok(xml.includes("<tpAmb>1</tpAmb>"));
+  assert.ok(xml.includes("<opSimpNac>2</opSimpNac>"));
+  assert.ok(xml.includes("<nDPS>1</nDPS>"));
+});
+
+test("Produção bloqueia DPS de teste, consulta sem reemitir e valida ambiente do XML",async()=>{
+  const a1=readA1(pfx,"exemplo",config.cnpj);
+  const {id,xml}=buildDps(config,row,form,1,a1,new Date("2026-12-22T15:00:00Z"),1);
+  const chaveAcesso="3".repeat(45)+"A1Z23";
+  let calls=0;
+  const fake=async(_:typeof a1,path:string,body?:string,env?:number)=>{
+    calls++;
+    assert.equal(env,1);
+    if(path==="/nfse"){assert.equal(body,xml);return {status:201,data:{tipoAmbiente:1,chaveAcesso,nfseXmlGZipB64:pack("1")}}}
+    assert.equal(body,undefined);
+    if(path==="/dps/"+id.slice(3))return {status:200,data:{tipoAmbiente:1,chaveAcesso}};
+    assert.equal(path,"/nfse/"+chaveAcesso);
+    return {status:200,data:{tipoAmbiente:1,chaveAcesso,nfseXmlGZipB64:pack("1")}};
+  };
+  function pack(amb:string){
+    return gzipSync('<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'+chaveAcesso+'"><cStat>107</cStat><nNFSe>34</nNFSe><DPS><infDPS Id="'+id+'"><tpAmb>'+amb+'</tpAmb></infDPS></DPS></infNFSe></NFSe>').toString("base64");
+  }
+  await assert.rejects(submitDps(a1,id,"<tpAmb>2</tpAmb>",fake,1));
+  assert.equal(calls,0);
+  assert.equal((await submitDps(a1,id,xml,fake,1)).status,"ISSUED");
+  assert.equal((await submitDps(a1,id,undefined,fake,1)).status,"ISSUED");
+  assert.equal(calls,3);
+  assert.equal((await submitDps(a1,id,xml,async()=>({status:201,data:{tipoAmbiente:1,chaveAcesso,nfseXmlGZipB64:pack("2")}}),1)).status,"UNKNOWN");
+});
+
+test("Cancelamento 101101: assinatura, motivo, ambiente, confirmação e consulta sem novo envio",async()=>{
+  const a1=readA1(pfx,"exemplo",config.cnpj);
+  const key="3".repeat(9)+config.cnpj+"3".repeat(27);
+  const input=cancellationSchema.parse({invoiceId:3,accessKey:key,environment:"PRODUCTION",confirmCancellation:true,
+    reason:"2",details:"Serviço não prestado & contrato encerrado."});
+  for(const change of [{reason:"8"},{details:"curto"},{confirmCancellation:false},{invoiceId:0}])
+    assert.equal(cancellationSchema.safeParse({...input,...change}).success,false);
+  assert.throws(()=>buildCancellation(config.cnpj,input,a1,2));
+  const xml=buildCancellation(config.cnpj,input,a1,1);
+  if(process.env.NFSE_EVENT_XML)writeFileSync(process.env.NFSE_EVENT_XML,xml);
+  const doc=new DOMParser().parseFromString(xml,"application/xml");
+  const verifier=new SignedXml({publicCert:a1.cert});
+  verifier.loadSignature(doc.getElementsByTagName("Signature")[0]);
+  assert.ok(verifier.checkSignature(xml));
+  const event=(access:string,amb=1)=>gzipSync('<evento xmlns="http://www.sped.fazenda.gov.br/nfse"><infEvento Id="EVT'+access+'101101001"><pedRegEvento><infPedReg><tpAmb>'+amb+'</tpAmb><chNFSe>'+access+'</chNFSe><e101101/></infPedReg></pedRegEvento></infEvento></evento>').toString("base64");
+  const response=(access:string,amb=1)=>({status:200,data:{tipoAmbiente:1,eventoXmlGZipB64:event(access,amb)}});
+  const routes:string[]=[];
+  const fake=async(_:typeof a1,path:string,body?:string,env?:number)=>{
+    routes.push(path);assert.equal(env,1);
+    if(body){assert.equal(body,xml);throw Error("timeout")}
+    return response(key);
+  };
+  assert.equal((await cancelNote(a1,key,1,xml,fake)).status,"PENDING");
+  assert.equal((await cancelNote(a1,key,1,undefined,fake)).status,"CANCELLED");
+  assert.deepEqual(routes,["/nfse/"+key+"/eventos","/nfse/"+key+"/eventos/101101/1"]);
+  assert.equal((await cancelNote(a1,key,1,xml,async()=>response(key,2))).status,"PENDING");
+  assert.equal((await cancelNote(a1,key,1,xml,async()=>response("0".repeat(50)))).status,"PENDING");
+  assert.equal((await cancelNote(a1,key,1,xml,async()=>({status:400,data:{erro:{Codigo:"E100",Descricao:"Pedido recusado"}}}))).status,"DENIED");
 });

@@ -21,3 +21,17 @@
 .fiscal-form .nf-check input {accent-color:#087e85;width:18px;height:18px;flex-shrink:0}
 .fiscal-form .form-actions {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid #d7e4ed;padding:14px 0 0;margin:0}
 @media(max-width:620px){.nf-grid,.nf-summary {grid-template-columns:minmax(0,1fr)} .fiscal-form .form-actions button {flex:auto}}
+
+.nf-mode {display:flex;gap:4px;padding:4px;background:#eef3f7;border-radius:12px}
+.nf-mode button {flex:1;border:0;border-radius:9px;background:transparent;color:#365367;font-weight:600;padding:10px;cursor:pointer}
+.nf-mode button[aria-pressed=true] {background:#12334c;color:#fff}
+.nf-live {background:#fff4dc;border-color:#b96b08;color:#734006}
+.nf-review dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.nf-review dt {font-size:13px;color:#50677c}
+.nf-review dd {margin:3px 0;font-weight:600}
+.nf-review p {white-space:pre-line}
+.nf-review .nf-check {background:#fff4dc;border-radius:10px;padding:14px;color:#633604}
+
+.fiscal-form .nf-cancel {display:grid;gap:14px;margin-top:18px}
+.fiscal-form section>button+button {margin-left:8px}
+.fiscal-form section {overflow-wrap:anywhere}
