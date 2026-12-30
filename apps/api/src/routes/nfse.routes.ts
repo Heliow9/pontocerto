@@ -6,7 +6,8 @@ import { writeAudit } from "../utils/audit.js";
 import { lookupPostalCode } from "../services/postal-code.service.js";
 import { getCharge } from "../services/financial.service.js";
 import { ready, readA1, openA1, seal, problem } from "../services/nfse-a1.js";
-import { cancellationSchema, buildCancellation, cancelNote, productionSchema, type Environment, settingsSchema, invoiceSchema, chargeProduct, buildDps, submitDps, type Outcome } from "../services/nfse-national.js";
+import { portalState,syncPortal,importPortal,verifyLink,linkedNote,lockNote,requireReview } from "../services/nfse-portal.js";
+import { keyPattern,invoiceProduct,cancellationSchema, buildCancellation, cancelNote, productionSchema, type Environment, settingsSchema, invoiceSchema, chargeProduct, buildDps, submitDps, type Outcome } from "../services/nfse-national.js";
 import type { PoolConnection } from "mysql2/promise";
 
 export const nfseRouter=Router();
@@ -100,20 +101,110 @@ function invoiceRoutes(env:Environment){
     return {id,status,message,accessKey,number,environment:env,cancelStatus:row.cancelStatus,
       cancelMessage:row.cancelMessage,reason:row.reason,details:row.details};
   }
+  if(live){
+    router.get("/portal",async(_req,res)=>{
+      const config=await settings();
+      if(!config?.cnpj)throw problem("Cadastre o emitente em Certificado A1.");
+      res.json(await portalState(config.cnpj));
+    });
+    router.post("/portal/sync",async(req,res)=>{
+      const synced=await syncPortal();
+      await writeAudit(req,"UPDATE","Sincronização NFS-e Nacional",null,undefined,synced,"SUCCESS");
+      res.json(synced);
+    });
+    const xmlUpload=multer({storage:multer.memoryStorage(),limits:{files:1,fields:0,parts:2,fileSize:2000000}}).single("xml");
+    router.post("/portal/import",(req,res,next)=>xmlUpload(req,res,err=>{
+      if(err||!req.file?.buffer||!req.file.originalname.toLowerCase().endsWith(".xml"))
+        return next(problem("Selecione um arquivo .xml de até 2 MB."));
+      next();
+    }),async(req,res)=>{
+      try{
+        const note=await importPortal(req.file!.buffer);
+        await writeAudit(req,"CREATE","Importação NFS-e Nacional",null,undefined,{number:note.number},"SUCCESS");
+        res.json({number:note.number});
+      }finally{req.file?.buffer.fill(0);delete req.file}
+    });
+
+    const link=z.object({accessKey:z.string().regex(keyPattern),confirmed:z.literal(true),product:invoiceProduct,
+      chargeId:z.number().int().positive(),amount:z.number().positive(),document:z.string()}).strict();
+    router.post("/charges/:id/link",async(req,res)=>{
+      const chargeId=id(req);
+      const parsed=link.safeParse(req.body);
+      if(!parsed.success||parsed.data.chargeId!==chargeId)throw problem("Confira o produto e confirme o vínculo desta nota.");
+      const input=parsed.data;
+      const emit=await settings();
+      if(!emit?.cnpj)throw problem("Emissor não configurado.",409);
+      const [local]=await pool.query<any[]>("SELECT number FROM financial_nfse_portal WHERE issuer=? AND access_key=? AND charge_id IS NULL",[emit.cnpj,input.accessKey]);
+      if(!local.length)throw problem("A nota não está disponível no histórico.",409);
+      const issuer=await verifyLink(input.accessKey);
+      const number=await transaction(async db=>{
+        await db.query("SELECT id FROM financial_charges WHERE id=? FOR UPDATE",[chargeId]);
+        const previous=await latest(chargeId,db);
+        if((previous&&previous.status!=="REJECTED")||await linkedNote(chargeId,db))
+          throw problem("A cobrança já possui uma nota ou declaração. Atualize a tela.",409);
+        const charge=await getCharge(chargeId,db);
+        const config=await settings(db,true);
+        if(config?.cnpj!==issuer||!["OPEN","OVERDUE","PAID"].includes(charge.status)||charge.replaced_by_charge_id||
+          Number(charge.amount)!==input.amount||input.document!==String(charge.payer_document)||
+          (chargeProduct(charge)&&chargeProduct(charge)!==input.product)||(!chargeProduct(charge)&&charge.product_subscription_id))
+          throw problem("Confira a situação, o produto e o tomador da cobrança.",409);
+        const note=await lockNote(db,issuer,input.accessKey,charge);
+        const [changed]=await db.query<any>(`UPDATE financial_nfse_portal SET charge_id=?,linked_by=?,linked_at=UTC_TIMESTAMP()
+          WHERE issuer=? AND access_key=? AND charge_id IS NULL`,[chargeId,req.auth!.userId,issuer,input.accessKey]);
+        if(changed.affectedRows!==1)throw problem("A nota já foi vinculada. Atualize a tela.",409);
+        await db.query("UPDATE financial_nfse_distribution SET revision=revision+1 WHERE issuer=?",[issuer]);
+        await writeAudit(req,"UPDATE","Vínculo de NFS-e Nacional",chargeId,undefined,
+          {chargeId,number:note.number,product:input.product,competence:note.competence,amount:note.amount,confirmed:true},"SUCCESS",undefined,db);
+        return note.number;
+      });
+      res.json({number});
+    });
+    router.post("/charges/:id/unlink",async(req,res)=>{
+      const chargeId=id(req);
+      const parsed=z.object({accessKey:z.string().regex(keyPattern),confirmed:z.literal(true),reason:z.string().trim().min(10).max(300)}).strict().safeParse(req.body);
+      if(!parsed.success)throw problem("Confirme a nota e informe o motivo da desvinculação.");
+      const input=parsed.data;
+      await transaction(async db=>{
+        await db.query("SELECT id FROM financial_charges WHERE id=? FOR UPDATE",[chargeId]);
+        const config=await settings(db,true);
+        await db.query("SELECT issuer FROM financial_nfse_distribution WHERE issuer=? FOR UPDATE",[config.cnpj]);
+        const note=await linkedNote(chargeId,db);
+        if(!note||note.accessKey!==input.accessKey)throw problem("Vínculo alterado. Reabra a cobrança.",409);
+        const [edit]=await db.query<any>(`UPDATE financial_nfse_portal SET charge_id=NULL,linked_by=NULL,linked_at=NULL
+          WHERE charge_id=? AND access_key=? AND issuer=?`,[chargeId,input.accessKey,config.cnpj]);
+        if(!edit.affectedRows)throw problem("Vínculo indisponível.",409);
+        await db.query("UPDATE financial_nfse_distribution SET revision=revision+1 WHERE issuer=?",[config.cnpj]);
+        await writeAudit(req,"UPDATE","Desvinculação de NFS-e Nacional",chargeId,{chargeId,number:note.number},{reason:input.reason},"SUCCESS",undefined,db);
+      });
+      res.json({ok:true});
+    });
+    router.get("/portal/:key/xml",async(req,res)=>{
+      const config=await settings();
+      const key=String(req.params.key);
+      if(!keyPattern.test(key))throw problem("Chave inválida.");
+      const [rows]=await pool.query<any[]>("SELECT authorized_xml FROM financial_nfse_portal WHERE access_key=? AND issuer=?",[key,config?.cnpj||""]);
+      if(!rows.length)throw problem("XML indisponível.",404);
+      res.set("X-Content-Type-Options","nosniff");
+      res.attachment("nfse-"+key+".xml").type("application/xml").send(rows[0].authorized_xml);
+    });
+  }
   router.get("/charges/:id",async(req,res)=>{
     const chargeId=id(req);
     const charge=await getCharge(chargeId);
     const zip=String(charge.payer_zip_code||"").replace(/\D/g,"");
     const address={zip,street:charge.payer_street||"",number:charge.payer_number||"",district:charge.payer_district||"",ibge:""};
-    const result=summary(await latest(chargeId));
-    if((!result||result.status==="REJECTED")&&zip.length===8&&String(charge.payer_document||"").replace(/\D/g,"").length===14){
+    const linked=live?await linkedNote(chargeId):null;
+    const result=linked?null:summary(await latest(chargeId));
+    const config=await settings();
+    const portal=live&&config?.cnpj&&!linked&&(!result||result.status==="REJECTED")?await portalState(config.cnpj,charge):null;
+    if(!linked&&(!result||result.status==="REJECTED")&&zip.length===8&&String(charge.payer_document||"").replace(/\D/g,"").length===14){
       const found=await lookupPostalCode(zip).catch(()=>null);
       address.ibge=found?.ibge||"";
       address.street ||= found?.street||"";
       address.district ||= found?.district||"";
     }
-    const test=live&&!result?await pool.query<any[]>("SELECT number FROM financial_nfse_tests WHERE charge_id=? AND status='ISSUED' LIMIT 1",[chargeId]):null;
-    res.json({environment:env,enabled:enabled(),testNumber:test?.[0][0]?.number,address,settings:publicSettings(await settings()),product:chargeProduct(charge),result});
+    const test=live&&!result&&!linked?await pool.query<any[]>("SELECT number FROM financial_nfse_tests WHERE charge_id=? AND status='ISSUED' LIMIT 1",[chargeId]):null;
+    res.json({environment:env,linked,portal,enabled:enabled(),testNumber:test?.[0][0]?.number,address,settings:publicSettings(config),product:chargeProduct(charge),result});
   });
 
   async function finish(req:Request,chargeId:number,rowId:number,result:Outcome){
@@ -138,6 +229,7 @@ function invoiceRoutes(env:Environment){
     const job=await transaction(async db=>{
       const [rows]=await db.query<any[]>("SELECT id FROM financial_charges WHERE id=? FOR UPDATE",[chargeId]);
       if(!rows.length)throw problem("Cobrança não encontrada.",404);
+      if(live&&await linkedNote(chargeId,db))throw problem("Uma nota do portal já está vinculada a esta cobrança.",409);
       const previous=await latest(chargeId,db);
       if(previous&&previous.status!=="REJECTED")throw problem("Esta cobrança já possui uma DPS. Consulte a situação.",409);
       const charge=await getCharge(chargeId,db);
@@ -145,12 +237,17 @@ function invoiceRoutes(env:Environment){
         throw problem("O tomador ou o valor mudou. Atualize as cobranças e confira os dados novamente.",409);
       const config=await settings(db,true);
       if(!config?.credential||config.version!==form.data.version)throw problem("Confira o A1 e reabra a cobrança para atualizar os dados fiscais.",409);
+      const review=approval?.success?approval.data.portalReview:undefined;
+      if(live){
+        await db.query("INSERT IGNORE INTO financial_nfse_distribution (issuer) VALUES (?)",[config.cnpj]);
+        requireReview(await portalState(config.cnpj,charge,db,true),review);
+      }
       const a1=openA1(config.credential,config.cnpj);
       const [insert]=await db.query<any>(`INSERT INTO ${table} (charge_id,product_code,cnpj,status,actor_id,created_at,updated_at)
         VALUES (?,?,?,'SENDING',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())`,[chargeId,form.data.product,config.cnpj,req.auth!.userId]);
       const dps=buildDps(config,charge,form.data,Number(insert.insertId),a1,new Date(),env);
       await db.query(`UPDATE ${table} SET dps_id=? WHERE id=?`,[dps.id,insert.insertId]);
-      await writeAudit(req,"CREATE",entity,insert.insertId,undefined,{chargeId,environment:env,dpsId:dps.id,confirmed:true,product:form.data.product,competence:form.data.competence,start:form.data.start,end:form.data.end,amount:charge.amount},"SUCCESS",undefined,db);
+      await writeAudit(req,"CREATE",entity,insert.insertId,undefined,{chargeId,environment:env,dpsId:dps.id,confirmed:true,portalReview:review,product:form.data.product,competence:form.data.competence,start:form.data.start,end:form.data.end,amount:charge.amount},"SUCCESS",undefined,db);
       return {dps,a1,id:insert.insertId};
     });
     const result=await submitDps(job.a1,job.dps.id,job.dps.xml,undefined,env);
@@ -178,6 +275,7 @@ function invoiceRoutes(env:Environment){
     const job=await transaction(async db=>{
       await db.query("SELECT id FROM financial_charges WHERE id=? FOR UPDATE",[chargeId]);
       const row=await latest(chargeId,db);
+      if(live&&await linkedNote(chargeId,db))throw problem("O vínculo de uma nota do portal não permite cancelamento.",409);
       if(!row||row.status!=="ISSUED"||row.accessKey!==input.accessKey||row.id!==input.invoiceId)
         throw problem("A nota foi alterada. Reabra a cobrança.",409);
       if(row.cancelStatus&&row.cancelStatus!=="DENIED")throw problem("Já existe um pedido de cancelamento. Consulte a situação.",409);

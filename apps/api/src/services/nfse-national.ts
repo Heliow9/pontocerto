@@ -12,7 +12,7 @@ export function endpointFor(env:Environment){
   if(env===2)return "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional";
   throw problem("Ambiente fiscal inválido.");
 }
-const ns="http://www.sped.fazenda.gov.br/nfse";
+export const ns="http://www.sped.fazenda.gov.br/nfse";
 const digits=(n:number)=>z.string().regex(new RegExp("^[0-9]{"+n+"}$"));
 export const settingsSchema=z.object({
   cnpj:digits(14).refine(isValidCnpj), city:digits(7), series:digits(5).refine(s=>+s>=1&&+s<=49999),
@@ -23,14 +23,16 @@ export const addressSchema=z.object({
   ibge:digits(7),zip:digits(8),street:z.string().trim().min(1).max(255),
   number:z.string().trim().min(1).max(60),district:z.string().trim().min(1).max(60)
 }).strict();
+export const invoiceProduct=z.enum(["MOVYO","PONTO_CERTO","PAYHUB"]);
 export const invoiceSchema=z.object({
-  product:z.enum(["MOVYO","PONTO_CERTO","PAYHUB"]), description:z.string().trim().min(1).max(2000),
+  product:invoiceProduct, description:z.string().trim().min(1).max(2000),
   amount:z.number().positive(),document:z.string(),name:z.string(),address:addressSchema.optional(), competence:day, start:day, end:day, confirmed:z.literal(true), version:z.number().int().positive()
 }).strict().refine(x=>x.start<=x.end);
 export const productionSchema=z.object({
   environment:z.literal("PRODUCTION"),
   chargeId:z.number().int().positive(),
   confirmFiscalIssue:z.literal(true),
+  portalReview:z.object({revision:z.number().int().nonnegative(),reason:z.string().trim().max(350).optional()}).strict(),
   invoice:invoiceSchema
 }).strict();
 
@@ -88,8 +90,8 @@ function signFiscal(xml:string,element:"infDPS"|"infPedReg",a1:A1){
 export type Outcome={status:"ISSUED"|"UNKNOWN"|"REJECTED";message:string;accessKey?:string;number?:string;xml?:string};
 const pending:Outcome={status:"UNKNOWN",message:"Sem confirmação. Consulte a mesma declaração novamente."};
 // TSChaveNFSe v1.02 admite letras no documento do emitente e no código aleatório.
-const keyPattern=/^[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/;
-function parseFiscal(encoded:string){
+export const keyPattern=/^[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/;
+export function parseFiscal(encoded:string){
   const xml=gunzipSync(Buffer.from(encoded,"base64"),{maxOutputLength:2_000_000}).toString("utf8");
   if(/<!DOCTYPE/i.test(xml))throw Error();
   const root=new DOMParser().parseFromString(xml,"application/xml").documentElement!;
@@ -107,7 +109,7 @@ function unpack(encoded:string,env:Environment){
 export function encodeDps(xml:string){
   return JSON.stringify({dpsXmlGZipB64:gzipSync(Buffer.from(xml,"utf8")).toString("base64")});
 }
-function call(a1:A1,path:string,xml?:string,env:Environment=2){
+export function call(a1:A1,path:string,xml?:string,env:Environment=2){
   const body=!xml?undefined:path.endsWith("/eventos")
     ?JSON.stringify({pedidoRegistroEventoXmlGZipB64:gzipSync(Buffer.from(xml,"utf8")).toString("base64")})
     :encodeDps(xml);

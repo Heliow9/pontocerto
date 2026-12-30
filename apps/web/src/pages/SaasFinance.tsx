@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useState} from "react";
-import {Certificate, Invoice} from "./Nfse";
+import {Certificate, Invoice, PortalHistory} from "./Nfse";
 import {api} from "../api";
 import {Modal} from "../components/Modal";
 import {Badge,Empty} from "../components/Ui";
@@ -50,6 +50,7 @@ export function SaasFinance({view}:{view:View}){
   const [paymentNotice,setPaymentNotice]=useState("");
   const [pushOpen,setPushOpen]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [historyOpen,setHistoryOpen]=useState(false);
   const [certificateOpen,setCertificateOpen]=useState(false);
   const [invoice,setInvoice]=useState<any>(null);
   const [filters,setFilters]=useState({tenantId:"",status:view==="delinquent"||new URLSearchParams(location.hash.split("?")[1]).get("status")==="OVERDUE"?"OVERDUE":"",type:"",provider:"",paymentMethod:"" });
@@ -106,6 +107,7 @@ export function SaasFinance({view}:{view:View}){
 
   return <>
     <div className="commercial-heading"><div><span className="commercial-kicker">Financeiro</span><h1>{titles[view][0]}</h1><p>{titles[view][1]}</p></div><div className="commercial-heading-actions">
+      {view==="charges"&&<button className="secondary" onClick={()=>setHistoryOpen(true)}>Notas do Portal Nacional</button>}
       {view==="charges"&&<button className="ghost" onClick={()=>setCertificateOpen(true)}>Certificado A1</button>}
       {view==="charges"&&<button className="ghost" onClick={()=>download(`/saas/finance/reports/charges.csv?${financeQuery(filters)}`,"cobrancas-financeiro.csv")}>Exportar CSV</button>}
       {view==="receipts"&&<button className="ghost" onClick={()=>download(`/saas/finance/reports/receipts.csv?${financeQuery(filters)}`,"recebimentos-financeiro.csv")}>Exportar CSV</button>}
@@ -119,6 +121,7 @@ export function SaasFinance({view}:{view:View}){
       view==="logs"?<><ProviderFilters filters={filters} setFilters={setFilters} hideMethod/><Logs rows={rows}/></>:
       <Charges onInvoice={setInvoice} rows={rows} tenants={tenants} filters={filters} setFilters={setFilters} onAction={chargeAction} onProfile={setProfileTenant} onEmail={setEmailCharge} onHistory={setHistoryCharge} onAdjust={setAdjustCharge} onManualPayment={setManualCharge} busy={busy}/>
     }
+    {historyOpen&&<PortalHistory onClose={()=>{setHistoryOpen(false);void load()}}/>}
     {certificateOpen&&<Certificate onClose={()=>setCertificateOpen(false)}/>}
     {invoice&&<Invoice charge={invoice} onClose={()=>{setInvoice(null);void load()}} onSetup={()=>{setInvoice(null);setCertificateOpen(true)}}/>}
     {createOpen&&<CreateCharge tenants={tenants} onClose={()=>setCreateOpen(false)} onDone={async()=>{setCreateOpen(false);await load();}} onEditProfile={(tenantId)=>{setCreateOpen(false);setProfileTenant(tenantId);}}/>}
@@ -215,7 +218,7 @@ function Charges({onInvoice,rows,tenants,filters,setFilters,onAction,onProfile,o
           <small>Juros {money(c.overdue.interest)} ({Number(c.overdue.monthlyRate).toLocaleString('pt-BR')}% ao mês)</small>
           <small>Juros proporcionais aos dias corridos, com base em 30 dias. O banco confirma o valor no pagamento.</small>
         </details></div>:<><strong>{money(c.amount)}</strong>{c.overdue&&<small>{c.overdue.days} dia(s) de atraso · Valor original. Consulte o banco para confirmar os encargos.</small>}</>}{Number(c.discount_amount||0)>0&&<small>Desconto pontual {money(c.discount_amount)}</small>}{c.reissued_from_charge_id&&<small>Reemitida da #{c.reissued_from_charge_id}</small>}</td><td data-label="Vencimento"><strong>{brDate(c.due_date)}</strong></td><td data-label="Status"><Badge tone={statusTone(c.status) as any}>{statusLabel[c.status]||c.status}</Badge>{c.has_active_exception&&<small className="finance-exception">Liberação ativa</small>}{c.last_delivery_status&&<small>E-mail: {c.last_delivery_status}</small>}{c.status==="FAILED"&&c.failure_message&&<small className="finance-error-detail" role="alert">{c.failure_message}</small>}</td><td data-label="Ações" className="finance-actions-cell"><div className="finance-actions">{c.tenant_id&&<button className="ghost" onClick={()=>onProfile(Number(c.tenant_id))}>Cliente</button>}{["DRAFT","FAILED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"issue")}>Emitir</button>}{["ISSUING","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button disabled={busy} onClick={()=>onAction(c.id,"reconcile")}>Reconciliar</button>}{c.provider_payment_url&&<a className="ghost" href={c.provider_payment_url} target="_blank" rel="noreferrer">Pagamento</a>}{c.provider_pdf_url&&c.provider!=="MERCADO_PAGO"&&<button className="ghost" onClick={()=>download(`/saas/finance/charges/${c.id}/pdf`,`boleto-${c.id}.pdf`)}>Boleto</button>}{canSend&&<button className="ghost" onClick={()=>onEmail(c)}>Reenviar por e-mail</button>}<button className="ghost" onClick={()=>onHistory(c)}>Histórico</button>
-        {(["OPEN","OVERDUE","PAID"].includes(c.status)||c.nfse_status)&&<button className="secondary" onClick={()=>onInvoice(c)}>{c.nfse_status==="CANCELLED"?"NFS-e cancelada":c.nfse_status==="CANCEL_PENDING"?"Consultar cancelamento":c.nfse_status==="ISSUED"?"Ver NFS-e":c.nfse_status?"Consultar NFS-e":"Preparar NFS-e"}</button>}{["OPEN","OVERDUE"].includes(c.status) && ["BOLETO","HYBRID"].includes(c.requested_payment_method) && ["CORA","EFI","MERCADO_PAGO"].includes(c.provider) && c.provider_charge_id && !c.replaced_by_charge_id && <button className="secondary" disabled={busy} onClick={() => onManualPayment(c)}>Dar baixa no boleto</button>}{["DRAFT","FAILED","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="ghost" disabled={busy} onClick={()=>onAdjust(c)}>Ajustar / reemitir</button>}{!["PAID","CANCELED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="danger" disabled={busy} onClick={()=>onAction(c.id,"cancel")}>Cancelar</button>}</div></td></tr>;
+        {(["OPEN","OVERDUE","PAID"].includes(c.status)||c.nfse_status)&&<button className="secondary" onClick={()=>onInvoice(c)}>{c.nfse_status==="LINKED"?"NFS-e vinculada":c.nfse_status==="PORTAL_CANCELLED"?"Nota vinculada cancelada":c.nfse_status==="CANCELLED"?"NFS-e cancelada":c.nfse_status==="CANCEL_PENDING"?"Consultar cancelamento":c.nfse_status==="ISSUED"?"Ver NFS-e":c.nfse_status?"Consultar NFS-e":"Preparar NFS-e"}</button>}{["OPEN","OVERDUE"].includes(c.status) && ["BOLETO","HYBRID"].includes(c.requested_payment_method) && ["CORA","EFI","MERCADO_PAGO"].includes(c.provider) && c.provider_charge_id && !c.replaced_by_charge_id && <button className="secondary" disabled={busy} onClick={() => onManualPayment(c)}>Dar baixa no boleto</button>}{["DRAFT","FAILED","OPEN","OVERDUE"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="ghost" disabled={busy} onClick={()=>onAdjust(c)}>Ajustar / reemitir</button>}{!["PAID","CANCELED"].includes(c.status)&&["CORA","EFI","MERCADO_PAGO"].includes(c.provider)&&<button className="danger" disabled={busy} onClick={()=>onAction(c.id,"cancel")}>Cancelar</button>}</div></td></tr>;
     })}{visibleRows.length===0&&<tr className="finance-empty-row"><td colSpan={7}><Empty>Nenhuma cobrança encontrada para esta visão.</Empty></td></tr>}</tbody></table></div></div></>;
 }
 

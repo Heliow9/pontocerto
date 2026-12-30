@@ -114,8 +114,9 @@ test("Consulta usa a mesma DPS e exige retorno correspondente em teste",async()=
 });
 
 test("Produção exige autorização explícita para uma cobrança e mantém o perfil MEI",()=>{
-  const approval={environment:"PRODUCTION",chargeId:26,confirmFiscalIssue:true,invoice:form};
+  const approval={environment:"PRODUCTION",chargeId:26,confirmFiscalIssue:true,portalReview:{revision:2},invoice:form};
   assert.ok(productionSchema.safeParse(approval).success);
+  assert.equal(productionSchema.safeParse({...approval,portalReview:undefined}).success,false);
   for(const input of [form,{...approval,confirmFiscalIssue:false},{...approval,environment:"TEST"},
     {...approval,invoice:{...form,confirmed:false}},{...approval,chargeId:0}]){
     assert.equal(productionSchema.safeParse(input).success,false);
@@ -182,4 +183,60 @@ test("Cancelamento 101101: assinatura, motivo, ambiente, confirmação e consult
   assert.equal((await cancelNote(a1,key,1,xml,async()=>response(key,2))).status,"PENDING");
   assert.equal((await cancelNote(a1,key,1,xml,async()=>response("0".repeat(50)))).status,"PENDING");
   assert.equal((await cancelNote(a1,key,1,xml,async()=>({status:400,data:{erro:{Codigo:"E100",Descricao:"Pedido recusado"}}}))).status,"DENIED");
+});
+
+
+import {portalMatch,requireReview,readBatch,noteFromXml} from "../src/services/nfse-portal.js";
+
+test("Portal: coincidências sugerem, sem criar vínculo ou aceitar notas indisponíveis",()=>{
+  const c={...row,competence:"2026-11"};
+  const note={document:row.payer_document.replace(/\D/g,""),amount:String(c.amount),competence:"2026-11-27"};
+  const m=portalMatch(note,c);
+  assert.equal(m.canLink,true);
+  assert.equal(m.sameMonth,true);
+  assert.equal(m.possible,true);
+  assert.equal(portalMatch({...note,competence:"2026-10-21"},c).sameMonth,false);
+  for(const delta of [{cancelled:1},{internal:1},{linked:2},{amount:c.amount+0.01},{document:""},{document:"12345678900"}])
+    assert.equal(portalMatch({...note,...delta},c).canLink,false);
+  assert.equal(portalMatch({...note,document:""},c).possible,true);
+  assert.equal(portalMatch({...note,amount:c.amount+1},c).possible,true);
+});
+
+test("Portal: histórico desatualizado, falha nacional ou duplicidade exigem uma nova revisão",()=>{
+  const state={revision:5,matches:0,warning:""};
+  const ok={revision:5};
+  assert.throws(()=>requireReview(state));
+  assert.throws(()=>requireReview(state,{revision:4}));
+  assert.doesNotThrow(()=>requireReview(state,ok));
+  for(const warning of [{warning:"ADN indisponível"},{matches:2}]){
+    assert.throws(()=>requireReview({...state,...warning},ok));
+    assert.throws(()=>requireReview({...state,...warning},{...ok,reason:"curto"}));
+    assert.doesNotThrow(()=>requireReview({...state,...warning},{...ok,reason:"Período de serviço conferido no portal."}));
+  }
+});
+
+test("ADN: uma rejeição ou resposta incompleta nunca indica histórico vazio",()=>{
+  const data={TipoAmbiente:"PRODUCAO",StatusProcessamento:"NENHUM_DOCUMENTO_LOCALIZADO",LoteDFe:[],Erros:[{Codigo:"E2220"}]};
+  assert.deepEqual(readBatch(404,data),[]);
+  assert.throws(()=>readBatch(400,{...data,StatusProcessamento:"REJEICAO"}));
+  assert.throws(()=>readBatch(200,{...data,TipoAmbiente:"HOMOLOGACAO"}));
+  assert.throws(()=>readBatch(200,{...data,StatusProcessamento:"DOCUMENTOS_LOCALIZADOS"}));
+  assert.throws(()=>readBatch(404,{...data,Erros:[{Codigo:"E0999"}]}));
+  const items=[{NSU:7,TipoDocumento:"NFSE"}];
+  assert.deepEqual(readBatch(200,{...data,Erros:[],LoteDFe:items,StatusProcessamento:"DOCUMENTOS_LOCALIZADOS"}),items);
+});
+
+test("Portal: XML nacional de produção do emitente, dados de serviço e chave",()=>{
+  const key="1".repeat(9)+config.cnpj+"0".repeat(27);
+  const xml='<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'+key+'">'+
+    '<nNFSe>23</nNFSe><cStat>107</cStat><dhProc>2026-12-23T09:55:00-03:00</dhProc><emit><CNPJ>'+config.cnpj+'</CNPJ></emit>'+
+    '<DPS><infDPS><tpAmb>1</tpAmb><dCompet>2026-12-20</dCompet><toma><CPF>12345678909</CPF><xNome>Exemplo</xNome></toma>'+
+    '<xDescServ>Serviço &amp; teste</xDescServ><vServ>129.50</vServ></infDPS></DPS></infNFSe></NFSe>';
+  const n=noteFromXml(xml,config.cnpj);
+  assert.equal(n.number,"23");
+  assert.equal(n.document,"12345678909");
+  assert.equal(n.description,"Serviço & teste");
+  assert.throws(()=>noteFromXml(xml.replace("<tpAmb>1","<tpAmb>2"),config.cnpj));
+  assert.throws(()=>noteFromXml(xml,"1".repeat(14)));
+  assert.throws(()=>noteFromXml("<!DOCTYPE NFSe>"+xml,config.cnpj));
 });

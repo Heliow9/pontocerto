@@ -90,15 +90,151 @@ export function Certificate({onClose}:{onClose:()=>void}) {
   </Modal>
 }
 
+type PortalNote={accessKey:string;number:string;issued:string;competence:string;payer:string;document:string;amount:number;description:string;
+  cancelled?:string|number;linked?:number;internal?:number;possible?:boolean;canLink?:boolean;sameDocument?:boolean;sameMonth?:boolean;sameAmount?:boolean};
+type PortalState={revision:number;warning:string;matches:number;entries:PortalNote[];checkedAt?:string};
+const national=base+"/production/portal";
+const validNote=(n:PortalNote)=>!n.cancelled&&!n.internal&&!n.linked;
+const matchesText=(n:PortalNote,q:string)=>[n.number,n.payer,n.accessKey,n.document,n.competence,n.description,n.amount].join(" ").toLowerCase().includes(q.trim().toLowerCase());
+const noteDate=(s:string)=>s.slice(0,10).split("-").reverse().join("/");
+function PortalControls({data,reload,busy,setBusy}:{data?:PortalState;reload:()=>void;busy:boolean;setBusy:(v:boolean)=>void}){
+  const [message,setMessage]=useState("");
+  const [error,setError]=useState("");
+  async function run(file?:File){
+    if(busy||preview)return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      const body=new FormData();
+      if(file)body.append("xml",file);
+      const r=await api.post(national+(file?"/import":"/sync"),file?body:{},{timeout:120000});
+      setMessage(file?"Nota nº "+r.data.number+" conferida na SEFIN. O vínculo é manual.":"Consulta concluída.");
+      reload();
+    }catch(e){setError(apiMessage(e));reload()}finally{setBusy(false)}
+  }
+  return <div className="nf-tools">
+    <div><strong>Portal Nacional</strong><small>{data?.checkedAt?"Última consulta em "+data.checkedAt+" (Brasília)":"Sem consulta concluída"}</small></div>
+    <button type="button" className="secondary" disabled={busy||preview} onClick={()=>run()}>{busy?"Aguarde…":"Sincronizar notas"}</button>
+    <label className="nf-import">Importar XML<input type="file" disabled={busy||preview} accept=".xml,application/xml,text/xml" onChange={e=>{
+      const file=e.target.files?.[0];e.target.value="";if(file)void run(file)
+    }}/></label>
+    {data?.warning&&<p role="alert">{data.warning}</p>}
+    {error?<p role="alert">{error}</p>:message&&<p role="status">{message}</p>}
+  </div>
+}
+
+function PortalEntry({n,select}:{n:PortalNote;select?:()=>void}){
+  const status=n.cancelled?"Cancelada":n.linked?"Vinculada à cobrança #"+n.linked:n.internal?"Emitida pelo SaaS · #"+n.internal:
+    n.canLink?n.sameMonth?"Mesmo tomador, valor e mês":"Mesmo tomador e valor · confira a competência":
+    !n.document?"Tomador sem documento":n.sameAmount?"Confira o tomador":n.sameDocument?"Valor diferente":"Disponível";
+  return <article className="nf-entry">
+    <header><b>NFS-e nº {n.number}</b><strong>{money(n.amount)}</strong></header>
+    <div>{n.payer||"Tomador sem identificação"} {n.document&&" · "+n.document}</div>
+    <div>Emissão {noteDate(n.issued)} · Competência {noteDate(n.competence)}</div>
+    <div className={"nf-tag"+(n.cancelled?" void":"")}>{status}</div>
+    <details><summary>Serviço e chave de acesso</summary><p>{n.description}</p><small>{n.accessKey}</small>
+      <button type="button" className="ghost" onClick={()=>download(national+"/"+n.accessKey+"/xml","nfse-portal-"+n.number+".xml").catch(()=>alert("Falha ao baixar XML."))}>Baixar XML</button>
+    </details>
+    {select&&<button className="secondary" type="button" onClick={select}>Conferir vínculo</button>}
+  </article>
+}
+
+export function PortalHistory({onClose}:{onClose:()=>void}){
+  const [data,setData]=useState<PortalState>();
+  const [query,setQuery]=useState("");
+  const [filter,setFilter]=useState("all");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  function refresh(){
+    setError("");setBusy(true);
+    api.get(national).then(r=>setData(r.data)).catch(e=>setError(apiMessage(e))).finally(()=>setBusy(false))
+  }
+  useEffect(refresh,[]);
+  const entries=data?.entries||[];
+  const rows=entries.filter(n=>matchesText(n,query)&&(filter==="all"||(
+    filter==="void"?n.cancelled:filter==="free"?validNote(n):n.linked||n.internal)));
+  return <Modal title="Notas do Portal Nacional" onClose={onClose} wide protectChanges={false}>
+    <div className="fiscal-form">
+      <PortalControls data={data} busy={busy} setBusy={setBusy} reload={refresh}/>
+      <p>Para vincular, abra a cobrança e selecione <b>Preparar NFS-e → Produção</b>. Para uma nota ausente no histórico, importe o XML autorizado do portal.</p>
+      <div className="nf-grid">
+        <label>Pesquisar<input value={query} placeholder="Tomador, número ou serviço" onChange={e=>setQuery(e.target.value)}/></label>
+        <label>Situação<select value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="all">Todas ({entries.length})</option>
+          <option value="free">Disponíveis ({entries.filter(validNote).length})</option>
+          <option value="linked">Com cobrança</option>
+          <option value="void">Canceladas ({entries.filter(n=>n.cancelled).length})</option>
+        </select></label>
+      </div>
+      {error&&<p role="alert">{error}</p>}
+      {!busy&&data&&<strong>{rows.length} de {entries.length} notas</strong>}
+      <div className="nf-list">{rows.map(n=><PortalEntry n={n} key={n.accessKey}/>)}</div>
+      <div className="form-actions"><button type="button" className="ghost" onClick={onClose}>Fechar</button></div>
+    </div>
+  </Modal>
+}
+function LinkPanel({data,charge,product,label,disabled,onLink}:{data:PortalState;charge:Charge;product:string;label:string;disabled:boolean;onLink:(note:PortalNote)=>void}){
+  const [all,setAll]=useState(false);
+  const [search,setSearch]=useState("");
+  const [choice,setChoice]=useState<PortalNote>();
+  const [checked,setChecked]=useState(false);
+  const list=data.entries.filter(n=>(all||n.possible||n.sameDocument)&&matchesText(n,search)).sort((a,b)=>
+    Number(b.canLink)-Number(a.canLink)||Number(b.sameMonth)-Number(a.sameMonth)||Number(b.sameAmount)-Number(a.sameAmount));
+  return <section className="nf-portal">
+    <h3>{data.matches===1?"Uma nota para conferir":data.matches?data.matches+" notas para conferir":"Conferir notas já emitidas"}</h3>
+    <p>Compare tomador, valor e serviço. Só é possível vincular uma nota ativa e livre com o mesmo CPF/CNPJ e valor. O mês de referência da cobrança é {String(charge.competence||charge.due_date||"").slice(0,7).split("-").reverse().join("/")||"indefinido"}.</p>
+    {choice?<div className="nf-link">
+      <PortalEntry n={choice}/>
+      <p>{choice.description}</p>
+      {!choice.sameMonth&&<p role="alert">A competência difere do mês da cobrança. Confira o período na descrição.</p>}
+      <label className="nf-check"><input type="checkbox" disabled={disabled} checked={checked} onChange={e=>setChecked(e.target.checked)}/>
+        Confirmo que a nota nº {choice.number} corresponde à cobrança #{charge.id} de {money(charge.amount)} · {label}.</label>
+      <div className="form-actions">
+        <button type="button" className="ghost" onClick={()=>{setChoice(undefined);setChecked(false)}} disabled={disabled}>Voltar</button>
+        <button type="button" className="primary" disabled={!checked||!product||disabled} onClick={()=>onLink(choice)}>Confirmar vínculo</button>
+      </div>
+    </div>:<details open={data.matches>0}>
+      <summary>Escolher nota do portal · {list.length}</summary>
+      <div className="nf-grid">
+        <label>Buscar nota<input placeholder="Número, competência ou serviço" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        <label>Exibir<select value={all?"all":"similar"} onChange={e=>setAll(e.target.value==="all")}><option value="similar">Mesmo tomador ou possível duplicidade</option><option value="all">Todas as notas</option></select></label>
+      </div>
+      {!product&&<p>Selecione o produto no formulário para liberar o vínculo.</p>}
+      <div className="nf-list">{!list.length&&<p>Nenhuma nota encontrada neste filtro.</p>}{list.map(n=><PortalEntry key={n.accessKey} n={n} select={n.canLink&&product&&!disabled?()=>{setChoice(n);setChecked(false)}:undefined}/>)}</div>
+    </details>}
+  </section>
+}
+
 export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>void;onSetup:()=>void}) {
   const [live,setLive]=useState(!preview);
   const [review,setReview]=useState(false);
   const [enabled,setEnabled]=useState(false);
+  const [portal,setPortal]=useState<PortalState>();
+  const [linked,setLinked]=useState<PortalNote|null>(null);
+  const [explanation,setExplanation]=useState("");
+  const [unlinking,setUnlinking]=useState(false);
+  const [why,setWhy]=useState("");
+  const [working,setWorking]=useState(false);
+  const needsReason=live&&!!portal&&(!!portal.matches||!!portal.warning);
+  async function attach(note:PortalNote,remove=false){
+    if(busy||working||preview||!live)return;
+    setBusy(true);setError("");
+    try{
+      const payload=remove?{accessKey:note.accessKey,confirmed:true,reason:why}:
+        {chargeId:c.id,accessKey:note.accessKey,document:String(c.payer_document),amount:Number(c.amount),product,confirmed:true};
+      await api.post(url+(remove?"/unlink":"/link"),payload,{timeout:65000});
+      load();
+    }catch(e){
+      setError(apiMessage(e));
+      try{const r=await api.get(url);setPortal(r.data.portal);setLinked(r.data.linked);setResult(r.data.result);setUnlinking(false)}
+      catch{setSettings(undefined)}
+    }
+    finally{setBusy(false)}
+  }
   const [testNumber,setTestNumber]=useState<string>();
   function changeEnvironment(production:boolean){
-    if(production===live||busy||loading)return;
+    if(production===live||busy||loading||working)return;
     setConfirmed(false);setLoading(true);setCustom(null);setTestNumber(undefined);setAddress({zip:"",ibge:"",street:"",number:"",district:""});
-    setLive(production);
+    setLive(production);setLinked(null);setPortal(undefined);setReview(false);setConfirmed(false);setExplanation("");
   }
   const url=base+(live?"/production":"")+"/charges/"+c.id;
   const [settings,setSettings]=useState<Settings>();
@@ -111,7 +247,7 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
     setCancelling(false);setReason("");setDetails("");setApproved(false);
   }
   async function cancelInvoice(consultOnly:boolean){
-    if(!result||busy||preview||result.status!=="ISSUED")return;
+    if(!result||busy||preview||result.status!=="ISSUED"||linked)return;
     if(consultOnly?result.cancelStatus!=="PENDING":!approved||!reason||!cancelling||!enabled)return;
     setBusy(true);setError("");
     try{
@@ -140,15 +276,19 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
   const description=custom ?? (c.type==="MONTHLY"?"Mensalidade de utilização do sistema "+label:(c.description||"Prestação de serviço")+" · "+label)+
     " referente ao período de "+format(dates.start)+" a "+format(dates.end)+".";
   function load(){
+    setPortal(undefined);setLinked(null);setExplanation("");setUnlinking(false);setWhy("");
     setError("");setLoading(true);setReview(false);resetCancellation();setResult(undefined);setConfirmed(false);setEnabled(false);setSettings(undefined);
     api.get(url,{timeout:18000}).then(({data})=>{if(data.environment!==(live?1:2))throw Error("Ambiente divergente. Atualize o painel.");
-      setTestNumber(data.testNumber);setEnabled(data.enabled===true);setSettings(data.settings);if(data.address)setAddress(data.address);setResult(data.result);setProduct(data.product||"")})
+      setPortal(data.portal);setLinked(data.linked);setTestNumber(data.testNumber);setEnabled(data.enabled===true);setSettings(data.settings);if(data.address)setAddress(data.address);setResult(data.result);setProduct(data.product||c.subscription_code||c.product_code||"")})
       .catch(e=>setError(apiMessage(e))).finally(()=>setLoading(false))
   }
   useEffect(load,[url]);
   async function send(e:FormEvent){
-    e.preventDefault();if(busy||preview||loading||!settings||result?.status==="ISSUED")return;setBusy(true);setError("");
+    e.preventDefault();if(busy||preview||loading||working||linked||!settings||result?.status==="ISSUED")return;setBusy(true);setError("");
     const consult=result&&result.status!=="REJECTED";
+    if(live&&!consult&&(!portal||(review&&needsReason&&explanation.trim().length<15))){
+      setError("Confira o histórico e a justificativa antes de emitir.");setBusy(false);return
+    }
     if(live&&!consult&&!review){setReview(true);setConfirmed(false);setBusy(false);
       e.currentTarget.scrollIntoView({block:"start"});return}
     if(live&&!consult&&(!enabled||!confirmed)){setBusy(false);return}
@@ -156,31 +296,44 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
       address:company?address:undefined,description,product,version:settings?.version,confirmed};
     try{
       const r=result&&result.status!=="REJECTED"?await api.post(url+"/consult",{}):
-        await api.post(url,live?{environment:"PRODUCTION",chargeId:c.id,confirmFiscalIssue:true,invoice}:invoice,{timeout:45000});
+        await api.post(url,live?{environment:"PRODUCTION",chargeId:c.id,confirmFiscalIssue:true,portalReview:{revision:portal?.revision,reason:explanation.trim()||undefined},invoice}:invoice,{timeout:45000});
       if(r.data.environment!==(live?1:2))throw Error("Ambiente divergente.");
       setResult(r.data);setConfirmed(false);setReview(false)
     } catch(e){
-      setError(apiMessage(e));setConfirmed(false);setReview(false);
+      setError(apiMessage(e));setConfirmed(false);setReview(false);setExplanation("");
       // Reabrir a situação evita um segundo envio quando a resposta da API se perde.
       if(!result?.status||result.status==="REJECTED"){
-        try{const r=await api.get(url);setResult(r.data.result)}catch{setSettings(undefined)}
+        try{const r=await api.get(url);setPortal(r.data.portal);setLinked(r.data.linked);setResult(r.data.result)}catch{setSettings(undefined)}
       }
     }finally{setBusy(false)}
   }
   const check=result&&["UNKNOWN","SENDING"].includes(result.status);
-  const editable=!result||result.status==="REJECTED";
-  const canIssue=settings?.ready&&settings.expires&&settings.expires>=today()&&(!live||enabled);
+  const editable=!linked&&(!result||result.status==="REJECTED");
+  const canIssue=(!live||!!portal)&&settings?.ready&&settings.expires&&settings.expires>=today()&&(!live||enabled);
   return <Modal title={(review?"Confirmar emissão fiscal":"NFS-e")+" · Cobrança #"+c.id} onClose={onClose} wide protectChanges={false}>
     <form className="fiscal-form" onSubmit={send} aria-busy={busy}>
       {!review&&!cancelling&&<div className="nf-mode" role="group" aria-label="Ambiente de emissão">
-        <button type="button" disabled={busy||loading||preview} aria-pressed={live} onClick={()=>changeEnvironment(true)}>Produção</button>
-        <button type="button" disabled={busy||loading} aria-pressed={!live} onClick={()=>changeEnvironment(false)}>Homologação</button>
+        <button type="button" disabled={busy||loading||working||preview} aria-pressed={live} onClick={()=>changeEnvironment(true)}>Produção</button>
+        <button type="button" disabled={busy||loading||working} aria-pressed={!live} onClick={()=>changeEnvironment(false)}>Homologação</button>
       </div>}
-      {result?.status==="ISSUED"?<strong>{live?"Produção · Com valor fiscal":"Homologação · Sem valor fiscal"}</strong>:notice(live)}
-      {live&&testNumber&&!review&&<p>A nota nº {testNumber} foi emitida em teste. Confira se já emitiu uma nota fiscal pelo portal antes de prosseguir. Para baixar o XML de teste, abra Homologação.</p>}
+      {linked||result?.status==="ISSUED"?<strong>{live?"Produção · Com valor fiscal":"Homologação · Sem valor fiscal"}</strong>:notice(live)}
+      {live&&!linked&&testNumber&&!review&&<p>A nota nº {testNumber} foi emitida em teste. Confira se já emitiu uma nota fiscal pelo portal antes de prosseguir. Para baixar o XML de teste, abra Homologação.</p>}
       <div className="nf-summary"><div><small>Tomador do serviço</small><strong>{c.payer_name}</strong><span>{c.payer_document}</span></div>
         <div><small>Valor do serviço</small><strong>{money(c.amount)}</strong></div></div>
-      {loading?<p>Consultando emissão…</p>:result?.status==="ISSUED"?<section><h3>NFS-e nº {result.number} {result.cancelStatus==="CANCELLED"?"cancelada":"autorizada"} {live?"em produção":"em teste"}</h3><p>Chave de acesso · {result.accessKey}</p>
+      {live&&!loading&&!review&&editable&&<PortalControls data={portal} busy={busy||working} setBusy={setWorking} reload={load}/>}
+      {live&&!loading&&linked&&<section>
+        <h3>Nota do Portal Nacional vinculada</h3>
+        <PortalEntry n={linked}/>
+        <p>A emissão de outra nota está bloqueada. A associação não altera o pagamento.</p>
+        {unlinking?<div className="nf-link">
+          <label>Motivo da correção (mínimo de 10 caracteres)<textarea value={why} maxLength={300} onChange={e=>setWhy(e.target.value)}/></label>
+          <p>Remover o vínculo mantém a nota no Portal Nacional e volta a permitir a revisão de uma emissão.</p>
+          <div className="form-actions"><button type="button" disabled={busy} className="ghost" onClick={()=>setUnlinking(false)}>Manter vínculo</button>
+            <button type="button" className="danger" disabled={busy||why.trim().length<10} onClick={()=>attach(linked,true)}>Confirmar desvinculação</button></div>
+        </div>:<button type="button" disabled={busy||working} className="ghost" onClick={()=>setUnlinking(true)}>Corrigir vínculo</button>}
+      </section>}
+      {live&&!loading&&!review&&editable&&portal&&<LinkPanel key={portal.revision+":"+product} data={portal} charge={c} label={label} product={product} disabled={busy||working} onLink={n=>attach(n)}/>}
+      {linked?null:loading?<p>Consultando emissão…</p>:result?.status==="ISSUED"?<section><h3>NFS-e nº {result.number} {result.cancelStatus==="CANCELLED"?"cancelada":"autorizada"} {live?"em produção":"em teste"}</h3><p>Chave de acesso · {result.accessKey}</p>
         <button type="button" className="ghost" onClick={()=>download(url+"/xml",(live?"nfse-producao-":"nfse-teste-")+c.id+".xml").catch(()=>setError("Falha ao baixar XML."))}>Baixar XML {live?"fiscal":"de teste"}</button>
         {result.cancelStatus&&<p role={result.cancelStatus==="CANCELLED"?"status":"alert"}>
           {result.cancelStatus==="DENIED"?"Cancelamento recusado · ":""}{result.cancelMessage}
@@ -222,6 +375,12 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
           </dl>
           {company&&<p>Tomador · {address.street}, {address.number}, {address.district} · CEP {address.zip} · IBGE {address.ibge}</p>}
           <p>{description}</p>
+          {needsReason&&<div className="nf-guard">
+            <strong>{portal?.matches?"Possível duplicidade · "+portal.matches+" nota(s) para revisar":"Histórico nacional incompleto ou desatualizado"}</strong>
+            {portal?.warning&&<p>{portal.warning}</p>}
+            <p>Volte para conferir as notas do portal. Para emitir outra nota, registre o motivo da decisão.</p>
+            <label>Justificativa para a auditoria (15 a 350 caracteres)<textarea required minLength={15} maxLength={350} value={explanation} disabled={busy} onChange={e=>{setExplanation(e.target.value);setConfirmed(false)}}/></label>
+          </div>}
           <label className="nf-check"><input type="checkbox" required checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>
             Conferi os dados e confirmo que ainda não emiti nota para este serviço. Autorizo a emissão com valor fiscal de {money(c.amount)}.</label>
         </section>:
@@ -250,8 +409,8 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
       {error&&<p role="alert">{error}</p>}
       <div className="form-actions"><button type="button" disabled={busy} className="ghost" onClick={onClose}>Fechar</button>
         {review&&<button type="button" className="ghost" disabled={busy} onClick={()=>{setReview(false);setConfirmed(false)}}>Voltar e editar</button>}
-        {!settings&&!loading?<button type="button" onClick={load}>Tentar novamente</button>:!loading&&(check||editable&&canIssue)&&
-          <button key={review?"confirm":"prepare"} className="primary" disabled={preview||busy||(!check&&(((!live||review)&&!confirmed)||!product||!description.trim()))}>
+        {!settings&&!loading?<button type="button" onClick={load}>Tentar novamente</button>:!loading&&!linked&&(check||editable&&canIssue)&&
+          <button key={review?"confirm":"prepare"} className="primary" disabled={preview||busy||working||!!(review&&needsReason&&explanation.trim().length<15)||(!check&&(((!live||review)&&!confirmed)||!product||!description.trim()))}>
             {busy?"Aguarde…":check?"Consultar declaração":!live?"Emitir NFS-e de teste":review?"Confirmar e emitir NFS-e":"Revisar NFS-e"}
           </button>}
       </div>

@@ -35,3 +35,25 @@
 .fiscal-form .nf-cancel {display:grid;gap:14px;margin-top:18px}
 .fiscal-form section>button+button {margin-left:8px}
 .fiscal-form section {overflow-wrap:anywhere}
+
+.fiscal-form .nf-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:14px;background:#f1f7fb;border:1px solid #d9e6ee;border-radius:12px}
+.nf-tools>div{flex:1 0 185px;display:grid;gap:3px}
+.nf-tools p{flex-basis:100%;margin:0}
+.nf-tools small,.nf-entry small{color:#48637b;font-size:13px}
+.fiscal-form .nf-import{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;background:white;border:1px solid #9dbccc;border-radius:9px;padding:11px 14px;color:#134861;min-height:44px;overflow:hidden}
+.nf-import input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.nf-import:focus-within,.nf-entry summary:focus-visible{outline:3px solid #0f8493}
+.nf-list,.nf-link,.nf-guard{display:grid;gap:12px}
+.nf-list{max-height:min(44vh,490px);overflow:auto;overscroll-behavior:contain;padding:2px 5px 3px 0}
+.nf-entry{display:grid;gap:7px;border:1px solid #d6e3ed;border-radius:10px;padding:14px;background:#fff;overflow-wrap:anywhere;color:#25475c;font-size:14px;line-height:1.45}
+.nf-entry header{display:flex;flex-wrap:wrap;gap:7px;justify-content:space-between;color:#143349;font-size:16px}
+.nf-entry small{display:block;margin:6px 0 12px}
+.nf-entry button{justify-self:start}
+.nf-tag{color:#00665f;font-weight:650}
+.nf-tag.void{color:#aa3527}
+.nf-entry summary,.nf-portal>details>summary{cursor:pointer;text-decoration:underline;text-underline-offset:3px;color:#145579;padding:5px 0}
+.nf-portal>details>.nf-grid{margin:12px 0}
+.nf-portal h3{margin:0}
+.nf-link,.nf-guard{padding:15px;background:#fff7e9;border:1px solid #efd3a5;border-radius:10px}
+.nf-guard textarea,.nf-link textarea{min-height:76px}
+.nf-review .nf-guard p,.fiscal-form .nf-link p{margin:0;color:#68421f}
