@@ -17,7 +17,9 @@ import { listChargeDeliveries, sendFinancialChargeEmail } from "../services/fina
 import { permittedPushEndpoint } from "../services/reminder-times.js";
 import { disableFinancialPushSubscription, getFinancialPushSettings, saveFinancialPushSubscription } from "../services/financial-push.service.js";
 
+import { nfseRouter } from "./nfse.routes.js";
 export const saasFinanceRouter=Router();
+saasFinanceRouter.use("/nfse",nfseRouter);
 const id=(v:unknown)=>z.coerce.number().int().positive().parse(v);
 const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const providerSchema=z.enum(["CORA","EFI","MERCADO_PAGO"]);

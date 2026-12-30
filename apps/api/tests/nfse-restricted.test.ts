@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {generateKeyPairSync,randomBytes} from "node:crypto";
+import {gzipSync} from "node:zlib";
+import {writeFileSync} from "node:fs";
+import forge from "node-forge";
+import {SignedXml} from "xml-crypto";
+import {DOMParser} from "@xmldom/xmldom";
+import {seal,openA1,readA1} from "../src/services/nfse-a1.js";
+import {buildDps,chargeProduct,invoiceSchema,settingsSchema,submitDps} from "../src/services/nfse-national.js";
+
+const config=settingsSchema.parse({cnpj:"11222333000181",city:"2609600",series:"00001",taxCode:"010101",nbs:"115021000"});
+const row={amount:129.5,status:"PAID",payer_document:"11.444.777/0001-61",payer_name:"A & B <teste>",tenant_id:3};
+const form=invoiceSchema.parse({amount:row.amount,name:row.payer_name,document:row.payer_document,address:{ibge:"2609600",zip:"53020350",street:"Rua & Exemplo",number:"15",district:"Bairro"},start:"2026-11-22",end:"2026-12-22",competence:"2026-12-21",description:"Exemplo & teste <A>",confirmed:true,version:1,product:"PONTO_CERTO"});
+function fixture(){
+  const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+  const key=forge.pki.privateKeyFromPem(privateKey.export({format:"pem",type:"pkcs1"}).toString());
+  const cert=forge.pki.createCertificate();
+  cert.publicKey=forge.pki.publicKeyFromPem(publicKey.export({format:"pem",type:"spki"}).toString());
+  cert.serialNumber="01";
+  cert.validity.notBefore=new Date(Date.now()-86400000);
+  cert.validity.notAfter=new Date(Date.now()+86400000);
+  cert.setSubject([{name:"commonName",value:"A1 ficticio"}]);
+  cert.setIssuer(cert.subject.attributes);
+  const {create,Class,Type,toDer,oidToDer}=forge.asn1;
+  const alt=create(Class.UNIVERSAL,Type.SEQUENCE,true,[create(Class.CONTEXT_SPECIFIC,0,true,[
+    create(Class.UNIVERSAL,Type.OID,false,oidToDer("2.16.76.1.3.3").getBytes()),
+    create(Class.CONTEXT_SPECIFIC,0,true,[create(Class.UNIVERSAL,Type.OCTETSTRING,false,config.cnpj)])
+  ])]);
+  cert.setExtensions([{name:"subjectAltName",value:toDer(alt).getBytes()}]);
+  cert.sign(key,forge.md.sha256.create());
+  return Buffer.from(toDer(forge.pkcs12.toPkcs12Asn1(key,[cert],"exemplo",{algorithm:"3des"})).getBytes(),"binary");
+}
+const pfx=fixture();
+test("A1: senha, titular, arquivo, proteção em repouso e chave incorreta",()=>{
+  process.env.NFSE_ENCRYPTION_KEY=randomBytes(32).toString("hex");
+  assert.throws(()=>readA1(pfx,"outra",config.cnpj),/senha/);
+  assert.throws(()=>readA1(pfx,"exemplo","11444777000161"),/CNPJ/);
+  assert.throws(()=>readA1(Buffer.from("erro"),"exemplo",config.cnpj),/senha/);
+  const stored=seal(pfx,"exemplo",config.cnpj);
+  assert.ok(openA1(stored,config.cnpj).expires);
+  assert.ok(!stored.includes("exemplo"));
+  process.env.NFSE_ENCRYPTION_KEY=randomBytes(32).toString("hex");
+  assert.throws(()=>openA1(stored,config.cnpj));
+});
+test("DPS de homologação assinada, por assinatura e tomador",()=>{
+  const a1=readA1(pfx,"exemplo",config.cnpj);
+  const now=new Date("2026-12-21T13:00:00Z");
+  assert.equal(chargeProduct(row),"PONTO_CERTO");
+  for(const product of ["PONTO_CERTO","MOVYO","PAYHUB"] as const){
+    const charge={...row,subscription_code:product};
+    const {id,xml}=buildDps(config,charge,{...form,product},1,a1,now);
+    assert.equal(id.length,45);
+    assert.ok(xml.includes("<xLgr>Rua &amp; Exemplo</xLgr>"));
+    assert.match(xml,/<tpAmb>2<\/tpAmb>/);
+    assert.match(xml,/<vServ>129.50<\/vServ>/);
+    assert.match(xml,/Exemplo &amp; teste &lt;A&gt;/);
+    assert.ok(!xml.includes("PRIVATE KEY"));
+    const verifier=new SignedXml({publicCert:a1.cert});
+    verifier.loadSignature(new DOMParser().parseFromString(xml,"application/xml").getElementsByTagName("Signature")[0] as any);
+    assert.ok(verifier.checkSignature(xml));
+    if(process.env.NFSE_TEST_XML)writeFileSync(process.env.NFSE_TEST_XML,xml);
+  }
+  assert.throws(()=>buildDps(config,{...row,status:"CANCELED"},form,1,a1,now));
+  assert.throws(()=>buildDps(config,{...row,subscription_code:"MOVYO"},form,1,a1,now));
+  assert.throws(()=>buildDps(config,row,{...form,competence:"2026-12-22"},1,a1,now));
+  assert.equal(settingsSchema.safeParse({...config,series:"70000"}).success,false);
+});
+test("Consulta usa a mesma DPS e exige retorno correspondente em teste",async()=>{
+  const a1=readA1(pfx,"exemplo",config.cnpj);
+  const id="DPS"+"2".repeat(42),chaveAcesso="3".repeat(50);
+  const result=(amb:string)=>({status:201,data:{tipoAmbiente:2,chaveAcesso,nfseXmlGZipB64:gzipSync(
+    '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'+chaveAcesso+'"><cStat>107</cStat><nNFSe>34</nNFSe><DPS><infDPS Id="'+id+'"><tpAmb>'+amb+'</tpAmb></infDPS></DPS></infNFSe></NFSe>'
+  ).toString("base64")}});
+  assert.equal((await submitDps(a1,id,"xml",async()=>result("1"))).status,"UNKNOWN");
+  assert.equal((await submitDps(a1,id,"xml",async()=>{throw Error()})).status,"UNKNOWN");
+  assert.equal((await submitDps(a1,id,"xml",async()=>({status:400,data:{tipoAmbiente:2,erros:[{codigo:"E0010",descricao:"Série inválida"}]}}))).status,"REJECTED");
+  const paths:string[]=[];
+  const note=await submitDps(a1,id,undefined,async(_,path)=>{paths.push(path);return paths.length===1?{status:200,data:{chaveAcesso}}:result("2")});
+  assert.equal(note.status,"ISSUED");
+  assert.deepEqual(paths,["/dps/"+id,"/nfse/"+chaveAcesso]);
+});

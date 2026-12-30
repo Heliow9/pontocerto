@@ -1,0 +1,23 @@
+.fiscal-form { display:grid; gap:18px; min-width:0; color:#18324a; overflow-wrap:anywhere }
+.fiscal-form section { border-top:1px solid #dae5ee; padding-top:16px }
+.fiscal-form h3 { margin:0; font-size:17px }
+.fiscal-form p { color:#50677c; line-height:1.5; font-size:14px; margin:6px 0 12px }
+.fiscal-form [role=alert] { color:#a5381c; background:#fff3eb; padding:12px; border-radius:9px }
+.fiscal-form [role=status] { color:#066153; background:#e6faf4; padding:12px; border-radius:9px }
+.nf-grid,.nf-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px }
+.nf-summary {grid-template-columns:1fr auto}
+.nf-summary div,.nf-alert,.fiscal-form label {display:grid;gap:6px; min-width:0}
+.nf-summary small,.nf-file small {color:#496075;font-weight:500;font-size:13px}
+.nf-summary strong {font-size:18px}
+.nf-alert {color:#105670;background:#edf8fc; border-left:4px solid #087e8c; padding:14px; border-radius:10px;font-size:14px}
+.fiscal-form label {font-weight:650; font-size:14px; align-content:start}
+.fiscal-form :is(input:not([type=checkbox]),select,textarea), .nf-file span {background:white;border:1px solid #c9d9e8; border-radius:9px; padding:11px; width:100%; min-width:0; min-height:44px; font:inherit; font-weight:450;color:#152d42}
+.fiscal-form .nf-file span {display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;border:1px dashed #15828c;color:#056e77; background:#f5fbfb;font-weight:650}
+.nf-file {position:relative;cursor:pointer}
+.nf-file input {position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
+.nf-file:focus-within span {outline:2px solid #05868b}
+.fiscal-form input:disabled {background:#f3f6f8}
+.fiscal-form .nf-check {display:flex;align-items:center;gap:10px}
+.fiscal-form .nf-check input {accent-color:#087e85;width:18px;height:18px;flex-shrink:0}
+.fiscal-form .form-actions {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid #d7e4ed;padding:14px 0 0;margin:0}
+@media(max-width:620px){.nf-grid,.nf-summary {grid-template-columns:minmax(0,1fr)} .fiscal-form .form-actions button {flex:auto}}
