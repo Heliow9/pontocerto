@@ -309,7 +309,8 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
   }
   const check=result&&["UNKNOWN","SENDING"].includes(result.status);
   const editable=!linked&&(!result||result.status==="REJECTED");
-  const canIssue=(!live||!!portal)&&settings?.ready&&settings.expires&&settings.expires>=today()&&(!live||enabled);
+  const canCancel=settings?.ready&&settings.expires&&settings.expires>=today()&&(!live||enabled);
+  const canIssue=(!live||!!portal)&&canCancel;
   return <Modal title={(review?"Confirmar emissão fiscal":"NFS-e")+" · Cobrança #"+c.id} onClose={onClose} wide protectChanges={false}>
     <form className="fiscal-form" onSubmit={send} aria-busy={busy}>
       {!review&&!cancelling&&<div className="nf-mode" role="group" aria-label="Ambiente de emissão">
@@ -343,7 +344,7 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
           <button type="button" className="ghost" onClick={()=>download(url+"/cancel/xml","cancelamento-"+(live?"fiscal-":"teste-")+c.id+".xml").catch(()=>setError("Falha ao baixar o evento."))}>Baixar XML de cancelamento</button>
         </>:result.cancelStatus==="PENDING"?
           <button type="button" className="primary" disabled={busy||preview} onClick={()=>cancelInvoice(true)}>Consultar cancelamento</button>:
-          canIssue&&!cancelling?<button type="button" className="danger" disabled={busy||preview} onClick={()=>{setCancelling(true);setError("")}}>Cancelar NFS-e {live?"fiscal":"de teste"}</button>:
+          canCancel&&!cancelling?<button type="button" className="danger" disabled={busy||preview} onClick={()=>{setCancelling(true);setError("")}}>Cancelar NFS-e {live?"fiscal":"de teste"}</button>:
           cancelling?<section className="nf-cancel">
             <h3>Cancelar NFS-e nº {result.number}</h3>
             <p>A SEFIN precisa autorizar o pedido. A cobrança e o pagamento continuam registrados.</p>
