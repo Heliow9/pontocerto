@@ -23,11 +23,13 @@ export const addressSchema=z.object({
   ibge:digits(7),zip:digits(8),street:z.string().trim().min(1).max(255),
   number:z.string().trim().min(1).max(60),district:z.string().trim().min(1).max(60)
 }).strict();
-export const invoiceProduct=z.enum(["MOVYO","PONTO_CERTO","PAYHUB"]);
+export const invoiceProduct=z.enum(["MOVYO","PONTO_CERTO","PAYHUB","SERVICE"]);
 export const invoiceSchema=z.object({
+  service:settingsSchema.pick({taxCode:true,nbs:true}).strict().optional(),
   product:invoiceProduct, description:z.string().trim().min(1).max(2000),
   amount:z.number().positive(),document:z.string(),name:z.string(),address:addressSchema.optional(), competence:day, start:day, end:day, confirmed:z.literal(true), version:z.number().int().positive()
-}).strict().refine(x=>x.start<=x.end);
+}).strict().refine(x=>x.start<=x.end)
+  .refine(x=>(x.product==="SERVICE")===!!x.service);
 export const productionSchema=z.object({
   environment:z.literal("PRODUCTION"),
   chargeId:z.number().int().positive(),
@@ -39,19 +41,26 @@ export const productionSchema=z.object({
 export type Settings=z.infer<typeof settingsSchema>;
 export type Invoice=z.infer<typeof invoiceSchema>;
 export function chargeProduct(c:any){
+  if(c.type==="AD_HOC"&&!c.product_subscription_id&&!c.subscription_code&&!c.product_code)return null;
   return c.subscription_code||c.product_code||(c.tenant_id&&!c.product_subscription_id?"PONTO_CERTO":null);
+}
+export function matchesChargeProduct(c:any,product:Invoice["product"]){
+  const fixed=chargeProduct(c);
+  if(product==="SERVICE")return c.type==="AD_HOC"&&!c.product_subscription_id&&!fixed;
+  return fixed?product===fixed:!c.product_subscription_id;
 }
 function escapeXml(s:string){
   if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(s))throw problem("Remova caracteres de controle da descrição ou do nome.");
   return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 }
 export function buildDps(settings:Settings,c:any,input:Invoice,number:number,a1:A1,now=new Date(),env:Environment=2){
-  const {city,cnpj,series,taxCode,nbs}=settings;
+  const {city,cnpj,series}=settings;
+  const {taxCode,nbs}=input.service??settings;
   const issued=new Date(now.valueOf()-3*3600000).toISOString().slice(0,19)+"-03:00";
   if(input.competence>issued.slice(0,10))throw problem("A competência não pode ser futura.");
   if(!Number.isSafeInteger(number)||number<1||number>999999999999999)throw problem("Número de DPS inválido.");
   if(!["OPEN","OVERDUE","PAID"].includes(c.status)||c.replaced_by_charge_id||!(c.amount>0))throw problem("Escolha uma cobrança em aberto, vencida ou paga, com valor positivo.");
-  if((c.product_subscription_id&&!chargeProduct(c))||(chargeProduct(c)&&input.product!==chargeProduct(c)))throw problem("Produto diferente da assinatura. Atualize a cobrança.");
+  if(!matchesChargeProduct(c,input.product))throw problem("Produto diferente da assinatura. Atualize a cobrança.");
   const document=brazilDocumentDigits(c.payer_document);
   const name=String(c.payer_name||"").trim().replace(/\s+/g," ");
   if(!isValidBrazilDocument(document)||document===cnpj||!name||name.length>150)throw problem("Confira o CPF/CNPJ e o nome do tomador da cobrança.");

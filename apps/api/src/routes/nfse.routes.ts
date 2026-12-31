@@ -7,7 +7,7 @@ import { lookupPostalCode } from "../services/postal-code.service.js";
 import { getCharge } from "../services/financial.service.js";
 import { ready, readA1, openA1, seal, problem } from "../services/nfse-a1.js";
 import { portalState,syncPortal,importPortal,verifyLink,linkedNote,lockNote,requireReview } from "../services/nfse-portal.js";
-import { keyPattern,invoiceProduct,cancellationSchema, buildCancellation, cancelNote, productionSchema, type Environment, settingsSchema, invoiceSchema, chargeProduct, buildDps, submitDps, type Outcome } from "../services/nfse-national.js";
+import { keyPattern,invoiceProduct,cancellationSchema, buildCancellation, cancelNote, productionSchema, type Environment, settingsSchema, invoiceSchema, matchesChargeProduct, chargeProduct, buildDps, submitDps, type Outcome } from "../services/nfse-national.js";
 import type { PoolConnection } from "mysql2/promise";
 
 export const nfseRouter=Router();
@@ -146,7 +146,7 @@ function invoiceRoutes(env:Environment){
         const config=await settings(db,true);
         if(config?.cnpj!==issuer||!["OPEN","OVERDUE","PAID"].includes(charge.status)||charge.replaced_by_charge_id||
           Number(charge.amount)!==input.amount||input.document!==String(charge.payer_document)||
-          (chargeProduct(charge)&&chargeProduct(charge)!==input.product)||(!chargeProduct(charge)&&charge.product_subscription_id))
+          !matchesChargeProduct(charge,input.product))
           throw problem("Confira a situação, o produto e o tomador da cobrança.",409);
         const note=await lockNote(db,issuer,input.accessKey,charge);
         const [changed]=await db.query<any>(`UPDATE financial_nfse_portal SET charge_id=?,linked_by=?,linked_at=UTC_TIMESTAMP()
@@ -224,7 +224,7 @@ function invoiceRoutes(env:Environment){
     if(approval&&(!approval.success||approval.data.chargeId!==chargeId))
       throw problem("Revise esta cobrança e confirme a emissão com valor fiscal.",409);
     const form=invoiceSchema.safeParse(approval?.success?approval.data.invoice:req.body);
-    if(!form.success)throw problem("Confirme o produto, a descrição, a competência e as datas da vigência.");
+    if(!form.success)throw problem("Confira o produto ou serviço, os códigos fiscais, a descrição e as datas.");
     // A trava por cobrança protege a reserva da DPS. A chamada externa ocorre após o commit.
     const job=await transaction(async db=>{
       const [rows]=await db.query<any[]>("SELECT id FROM financial_charges WHERE id=? FOR UPDATE",[chargeId]);
@@ -247,7 +247,7 @@ function invoiceRoutes(env:Environment){
         VALUES (?,?,?,'SENDING',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())`,[chargeId,form.data.product,config.cnpj,req.auth!.userId]);
       const dps=buildDps(config,charge,form.data,Number(insert.insertId),a1,new Date(),env);
       await db.query(`UPDATE ${table} SET dps_id=? WHERE id=?`,[dps.id,insert.insertId]);
-      await writeAudit(req,"CREATE",entity,insert.insertId,undefined,{chargeId,environment:env,dpsId:dps.id,confirmed:true,portalReview:review,product:form.data.product,competence:form.data.competence,start:form.data.start,end:form.data.end,amount:charge.amount},"SUCCESS",undefined,db);
+      await writeAudit(req,"CREATE",entity,insert.insertId,undefined,{chargeId,environment:env,dpsId:dps.id,confirmed:true,portalReview:review,product:form.data.product,service:form.data.service,competence:form.data.competence,start:form.data.start,end:form.data.end,amount:charge.amount},"SUCCESS",undefined,db);
       return {dps,a1,id:insert.insertId};
     });
     const result=await submitDps(job.a1,job.dps.id,job.dps.xml,undefined,env);

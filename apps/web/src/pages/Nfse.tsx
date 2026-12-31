@@ -6,7 +6,7 @@ import { download, money } from "./CommercialUi";
 import "./nfse.css";
 
 const base = "/saas/finance/nfse";
-const products: Record<string,string> = {PONTO_CERTO:"Ponto Certo", MOVYO:"MV Sistemas", PAYHUB:"PayHub"};
+const products: Record<string,string> = {SERVICE:"Serviço avulso",PONTO_CERTO:"Ponto Certo", MOVYO:"MV Sistemas", PAYHUB:"PayHub"};
 type Settings = {cnpj:string; city:string; version?:number; series:string; taxCode:string; nbs:string; expires?:string; ready?:boolean};
 type Result = {cancelStatus?:"PENDING"|"DENIED"|"CANCELLED";cancelMessage?:string;reason?:string;details?:string;status:"ISSUED"|"REJECTED"|"UNKNOWN"|"SENDING"; message:string; accessKey?:string; number?:string; id:number};
 type Charge = {id:number; payer_name:string; payer_document:string; tenant_id?:number; product_subscription_id?:number; amount:number; product_code?:string; subscription_code?:string; competence?:string; due_date?:string; description:string; type:string; status:string; nfse_status?:string};
@@ -266,20 +266,25 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
   const [busy,setBusy]=useState(false);
   const [loading,setLoading]=useState(true);
   const [dates,setDates]=useState({...period(c),competence:today()});
-  const [product,setProduct]=useState(c.subscription_code||c.product_code||"");
+  const standalone=c.type==="AD_HOC"&&!c.product_subscription_id&&!c.subscription_code&&!c.product_code;
+  const initialProduct=c.subscription_code||c.product_code||(standalone?"SERVICE":"");
+  const [product,setProduct]=useState(initialProduct);
+  const isService=product==="SERVICE";
+  const [codes,setCodes]=useState<{taxCode:string;nbs:string}>();
+  const service=codes??{taxCode:settings?.taxCode||"",nbs:settings?.nbs||""};
   const [address,setAddress]=useState({zip:"",ibge:"",street:"",number:"",district:""});
   const company=c.payer_document?.replace(/\D/g,"").length===14;
   const [custom,setCustom]=useState<string|null>(null);
   const [confirmed,setConfirmed]=useState(false);
   const label=products[product]||"produto selecionado";
-  useEffect(()=>{setConfirmed(false);setReview(false)},[dates,address,product,custom,c.id,c.amount,c.payer_document,c.payer_name]);
-  const description=custom ?? (c.type==="MONTHLY"?"Mensalidade de utilização do sistema "+label:(c.description||"Prestação de serviço")+" · "+label)+
-    " referente ao período de "+format(dates.start)+" a "+format(dates.end)+".";
+  useEffect(()=>{setConfirmed(false);setReview(false)},[dates,address,product,codes,custom,c.id,c.amount,c.payer_document,c.payer_name]);
+  const description=custom ?? (isService?c.description||"":(c.type==="MONTHLY"?"Mensalidade de utilização do sistema "+label:(c.description||"Prestação de serviço")+" · "+label)+
+    " referente ao período de "+format(dates.start)+" a "+format(dates.end)+".");
   function load(){
     setPortal(undefined);setLinked(null);setExplanation("");setUnlinking(false);setWhy("");
     setError("");setLoading(true);setReview(false);resetCancellation();setResult(undefined);setConfirmed(false);setEnabled(false);setSettings(undefined);
     api.get(url,{timeout:18000}).then(({data})=>{if(data.environment!==(live?1:2))throw Error("Ambiente divergente. Atualize o painel.");
-      setPortal(data.portal);setLinked(data.linked);setTestNumber(data.testNumber);setEnabled(data.enabled===true);setSettings(data.settings);if(data.address)setAddress(data.address);setResult(data.result);setProduct(data.product||c.subscription_code||c.product_code||"")})
+      setPortal(data.portal);setLinked(data.linked);setTestNumber(data.testNumber);setEnabled(data.enabled===true);setSettings(data.settings);if(data.address)setAddress(data.address);setResult(data.result);setProduct(data.product||initialProduct);setCodes(undefined)})
       .catch(e=>setError(apiMessage(e))).finally(()=>setLoading(false))
   }
   useEffect(load,[url]);
@@ -292,7 +297,7 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
     if(live&&!consult&&!review){setReview(true);setConfirmed(false);setBusy(false);
       e.currentTarget.scrollIntoView({block:"start"});return}
     if(live&&!consult&&(!enabled||!confirmed)){setBusy(false);return}
-    const invoice={...dates,amount:Number(c.amount),name:c.payer_name,document:c.payer_document,
+    const invoice={...dates,...(isService?{service,start:dates.competence,end:dates.competence}:{}),amount:Number(c.amount),name:c.payer_name,document:c.payer_document,
       address:company?address:undefined,description,product,version:settings?.version,confirmed};
     try{
       const r=result&&result.status!=="REJECTED"?await api.post(url+"/consult",{}):
@@ -367,11 +372,11 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
         settings&&review?<section className="nf-review">
           <h3>Confira os dados da nota</h3>
           <dl>
-            <div><dt>Produto</dt><dd>{label}</dd></div>
+            <div><dt>Produto ou serviço</dt><dd>{label}</dd></div>
             <div><dt>Competência</dt><dd>{format(dates.competence)}</dd></div>
-            <div><dt>Vigência</dt><dd>{format(dates.start)} a {format(dates.end)}</dd></div>
+            {!isService&&<div><dt>Vigência</dt><dd>{format(dates.start)} a {format(dates.end)}</dd></div>}
             <div><dt>Emitente MEI</dt><dd>{settings.cnpj} · Série {settings.series}</dd></div>
-            <div><dt>Serviço</dt><dd>{settings.taxCode} · NBS {settings.nbs} · ISS sem retenção</dd></div>
+            <div><dt>Serviço</dt><dd>{isService?service.taxCode:settings.taxCode} · NBS {isService?service.nbs:settings.nbs} · ISS sem retenção</dd></div>
             <div><dt>Município de prestação (IBGE)</dt><dd>{settings.city}</dd></div>
           </dl>
           {company&&<p>Tomador · {address.street}, {address.number}, {address.district} · CEP {address.zip} · IBGE {address.ibge}</p>}
@@ -388,11 +393,14 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
         settings&&<>
           {result?.message&&<p role="alert">{result.message}</p>}
           <div className="nf-grid">
-            <label>Produto<select value={product} required disabled={!!(c.subscription_code||c.product_code||(c.tenant_id&&!c.product_subscription_id))} onChange={e=>{setProduct(e.target.value);setCustom(null)}}><option value="">Selecione</option>{Object.entries(products).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select></label>
+            <label>Produto ou serviço<select value={product} required disabled={!standalone&&!!(c.subscription_code||c.product_code||(c.tenant_id&&!c.product_subscription_id))} onChange={e=>{setProduct(e.target.value);setCustom(null)}}><option value="">Selecione</option>{Object.entries(products).filter(([key])=>standalone||key!=="SERVICE").map(([key,name])=><option key={key} value={key}>{name}</option>)}</select></label>
             <label>Competência<input type="date" required max={today()} value={dates.competence} onChange={e=>setDates({...dates,competence:e.target.value})}/></label>
+            {isService?<><label>Código de tributação nacional<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={service.taxCode} onChange={e=>setCodes({...service,taxCode:e.target.value.replace(/\D/g,"")})}/></label>
+            <label>NBS<input required inputMode="numeric" pattern="[0-9]{9}" maxLength={9} value={service.nbs} onChange={e=>setCodes({...service,nbs:e.target.value.replace(/\D/g,"")})}/></label></>:<>
             <label>Início da vigência<input type="date" required value={dates.start} onChange={e=>{setCustom(null);setDates({...dates,start:e.target.value})}}/></label>
-            <label>Fim da vigência<input type="date" required min={dates.start} value={dates.end} onChange={e=>{setCustom(null);setDates({...dates,end:e.target.value})}}/></label>
+            <label>Fim da vigência<input type="date" required min={dates.start} value={dates.end} onChange={e=>{setCustom(null);setDates({...dates,end:e.target.value})}}/></label></>}
           </div>
+          {isService&&<p>Confira se os códigos do emitente correspondem ao serviço prestado. Alterações valem só para esta nota.</p>}
           {company&&<section><h3>Endereço do tomador</h3>
             <p>Confira o endereço da cobrança e o código IBGE do município do cliente.</p>
             <div className="nf-grid">
@@ -403,8 +411,8 @@ export function Invoice({charge:c,onClose,onSetup}:{charge:Charge;onClose:()=>vo
               })}
             </div></section>}
           <label>Descrição do serviço<textarea rows={3} required maxLength={2000} value={description} onChange={e=>setCustom(e.target.value)}/></label>
-          {custom!==null&&<button type="button" className="ghost" onClick={()=>setCustom(null)}>Usar descrição do período</button>}
-          <p>Emitente {settings.cnpj} · MEI · Serviço {settings.taxCode} · NBS {settings.nbs} · Série {settings.series}</p>
+          {custom!==null&&<button type="button" className="ghost" onClick={()=>setCustom(null)}>{isService?"Usar descrição da cobrança":"Usar descrição do período"}</button>}
+          <p>Emitente {settings.cnpj} · MEI · Serviço {isService?service.taxCode:settings.taxCode} · NBS {isService?service.nbs:settings.nbs} · Série {settings.series}</p>
           {!live&&<label className="nf-check"><input type="checkbox" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Conferi o tomador, o serviço e os dados fiscais para este teste.</label>}
         </>}
       {error&&<p role="alert">{error}</p>}

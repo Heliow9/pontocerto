@@ -240,3 +240,23 @@ test("Portal: XML nacional de produção do emitente, dados de serviço e chave"
   assert.throws(()=>noteFromXml(xml,"1".repeat(14)));
   assert.throws(()=>noteFromXml("<!DOCTYPE NFSe>"+xml,config.cnpj));
 });
+
+test("Serviço avulso para cliente cadastrado ou externo, com códigos exclusivos da nota",()=>{
+  const a1=readA1(pfx,"exemplo",config.cnpj);
+  const now=new Date("2026-12-21T13:00:00Z");
+  const charge={...row,type:"AD_HOC",status:"OPEN"};
+  const service={taxCode:"010201",nbs:"115022000"};
+  const data=invoiceSchema.parse({...form,product:"SERVICE",service,description:"Instalação & treinamento"});
+  for(const tenant_id of [3,null]){
+    assert.equal(chargeProduct({...charge,tenant_id}),null);
+    const {xml}=buildDps(config,{...charge,tenant_id},data,1,a1,now);
+    assert.ok(xml.includes("<cTribNac>010201</cTribNac><cNBS>115022000</cNBS><xDescServ>Instalação &amp; treinamento</xDescServ>"));
+  }
+  assert.equal(config.taxCode,"010101");
+  assert.equal(invoiceSchema.safeParse({...form,service}).success,false);
+  assert.equal(invoiceSchema.safeParse({...data,service:undefined}).success,false);
+  assert.equal(invoiceSchema.safeParse({...data,service:{...service,nbs:"1"}}).success,false);
+  assert.throws(()=>buildDps(config,{...row,type:"MONTHLY"},data,1,a1,now),/Produto/);
+  assert.throws(()=>buildDps(config,{...charge,product_subscription_id:1,subscription_code:"MOVYO"},data,1,a1,now),/Produto/);
+  assert.throws(()=>buildDps(config,{...charge,status:"CANCELED"},data,1,a1,now),/cobrança/);
+});
