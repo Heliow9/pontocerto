@@ -1,5 +1,5 @@
 import {ContractEditor} from "./SaasPlans";
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {api} from "../api";
 import {Icon} from "../components/Icon";
 import {Modal} from "../components/Modal";
@@ -14,6 +14,7 @@ const statusClass=(status:string)=>`commercial-status status-${String(status||""
 
 export function ContractsPage(){
   const [q,setQ]=useState(""),[status,setStatus]=useState(""),[selected,setSelected]=useState<number|null>(()=>Number(new URLSearchParams(location.hash.split('?')[1]).get('id'))||null);
+  const [preview,setPreview]=useState<{tenantId:number;documentId:number;name:string}|null>(null);
   const [license,setLicense]=useState<number|null>(null);
   const params=new URLSearchParams({includeLicenses:"1"});if(q)params.set("q",q);if(status)params.set("status",status);
   const r=useResource(`/saas/contracts${params.size?`?${params}`:""}`);
@@ -24,11 +25,48 @@ export function ContractsPage(){
       <td>{c.product_name}</td><td>{c.plan_name_snapshot||"—"}</td>
       <td><strong>{c.price_monthly==null?"—":money(c.price_monthly)}</strong><small>Mensal</small></td>
       <td>—</td><td><span className={statusClass(c.status)}>{labels[c.status]||c.status}</span></td>
-      <td>—</td><td><button className="secondary compact" onClick={()=>setLicense(c.tenant_id)}>Abrir licença</button></td>
+      <td>—</td><td><div className="commercial-actions">
+        <button className="secondary compact" onClick={()=>setLicense(c.tenant_id)}>Abrir licença</button>
+        {c.document_id&&<button className="secondary compact" onClick={()=>setPreview({tenantId:c.tenant_id,documentId:c.document_id,name:c.company_name})}>Visualizar PDF</button>}
+      </div></td>
     </tr>
   ):<tr key={c.id}><td><strong>{c.contract_number}</strong><small>Revisão {c.revision||1}</small>{c.product_subscription_id&&<a href={`#saas/product-subscriptions?product=${c.product_code}`}>Assinatura #{c.product_subscription_id}</a>}</td><td><strong>{c.company_name}</strong><small>{formatCnpj(c.cnpj)||"CNPJ não informado"}</small></td><td>{c.product_name||"Ponto Certo"}</td><td>{c.plan_name_snapshot}</td><td><strong>{money(c.price_monthly)}</strong></td><td>{c.start_date?.slice(0,10).split("-").reverse().join("/")||"—"}</td><td><span className={statusClass(c.status)}>{labels[c.status]||c.status}</span></td><td>{c.proposal_number}</td><td><button className="secondary compact" onClick={()=>setSelected(c.id)}>Abrir</button></td></tr>)}</tbody></table></div></section>:<div className="commercial-empty"><div className="commercial-empty-icon"><Icon name="contract" size={24}/></div><strong>Nenhum contrato encontrado</strong><p>Gere um contrato a partir de uma proposta aprovada.</p><a className="secondary" href="#saas/proposals">Ir para propostas</a></div>}</ResourceState>
+    {preview&&<LicensePdf {...preview} onClose={()=>setPreview(null)}/>}
     {license&&<ContractEditor tenantId={license} onClose={()=>{setLicense(null);void r.reload()}}/>}
     {selected&&<ContractDetails id={selected} onClose={()=>setSelected(null)} onChange={r.reload}/>}</>;
+}
+
+function LicensePdf({tenantId,documentId,name,onClose}:{tenantId:number;documentId:number;name:string;onClose:()=>void}){
+  const path=`/saas/contracts/licenses/${tenantId}/documents/${documentId}`;
+  const [url,setUrl]=useState("");
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    let href="";
+    api.get<Blob>(path,{responseType:"blob",signal:controller.signal}).then(({data})=>{
+      if(controller.signal.aborted)return;
+      if(data.type!=="application/pdf")throw new Error();
+      href=URL.createObjectURL(data);
+      setUrl(href);
+    }).catch(()=>{if(!controller.signal.aborted)setError("Não foi possível abrir o PDF. Feche e tente novamente.")});
+    return ()=>{controller.abort();if(href)URL.revokeObjectURL(href)};
+  },[path]);
+  async function save(){
+    setBusy(true);
+    try{await download(path+"?download=1",`contrato-licenca-${tenantId}.pdf`)}
+    catch{setError("Não foi possível baixar o contrato. Tente novamente.")}
+    finally{setBusy(false)}
+  }
+  return <Modal title="Contrato de licença" wide onClose={onClose} protectChanges={false}>
+    <div className="commercial-actions">
+      <strong>{name}</strong>
+      <button className="primary compact" onClick={save} disabled={busy}>{busy?"Baixando…":"Baixar PDF"}</button>
+    </div>
+    {error&&<p role="alert">{error}</p>}
+    {url?<iframe title="Contrato em PDF" src={url} style={{display:"block",width:"100%",height:"60vh",marginTop:12,border:0}}/>:
+      !error&&<p role="status">Abrindo contrato…</p>}
+  </Modal>;
 }
 
 function ContractDetails({id,onClose,onChange}:{id:number;onClose:()=>void;onChange:()=>Promise<void>}){

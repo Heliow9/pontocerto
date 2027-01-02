@@ -44,11 +44,30 @@ contractsRouter.get("/",safe(async(req,res)=>{
     values.push(`%${q}%`,`%${q}%`,`%${document||q}%`,q);
   }
   const [licenses]=await pool.query<any[]>(`SELECT 'LICENSE' AS origin,t.id AS tenant_id,t.name AS company_name,
+    (SELECT ld.id FROM license_documents ld WHERE ld.tenant_id=t.id ORDER BY ld.id DESC LIMIT 1) AS document_id,
     bp.billing_document AS cnpj,p.name AS plan_name_snapshot,COALESCE(tc.price_monthly,p.price_monthly) AS price_monthly,
     ${licenseStatus} AS status, 'Ponto Certo' AS product_name
     ${directLicenses}
     ${conditions.map(condition=>"AND "+condition).join(" ")} ORDER BY t.name LIMIT 500`,values);
   res.json([...contracts,...licenses]);
+}));
+
+contractsRouter.get("/licenses/:tenantId/documents/:documentId",safe(async(req,res)=>{
+  const tenantId=idOf(req.params.tenantId),documentId=idOf(req.params.documentId);
+  const [rows]=await pool.query<any[]>(
+    "SELECT content,sha256 FROM license_documents WHERE tenant_id=? AND id=?",[tenantId,documentId]
+  );
+  const file=rows[0];
+  if(!file)return res.sendStatus(404);
+  if(createHash("sha256").update(file.content).digest("hex")!==file.sha256){
+    return res.status(500).json({message:"Falha ao conferir a integridade do contrato."});
+  }
+  const download=req.query.download==="1";
+  await writeAudit(req,download?"DOWNLOAD":"VIEW","license_document",documentId,undefined,{tenantId,documentId});
+  res.set({
+    "Cache-Control":"private, no-store",
+    "Content-Disposition":`${download?"attachment":"inline"}; filename="contrato-licenca-${tenantId}.pdf"`
+  }).type("application/pdf").send(file.content);
 }));
 
 contractsRouter.post("/from-proposal/:proposalId(\\d+)",safe(async(req,res)=>{

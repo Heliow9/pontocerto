@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS license_documents (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  filename VARCHAR(190) NOT NULL,
+  sha256 CHAR(64) NOT NULL,
+  content LONGBLOB NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_license_document (tenant_id,sha256),
+  CONSTRAINT fk_license_document_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
