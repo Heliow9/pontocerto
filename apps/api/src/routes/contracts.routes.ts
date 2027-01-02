@@ -3,7 +3,7 @@ import {z} from "zod";
 import {createHash} from "node:crypto";
 import multer from "multer";
 import {pool} from "../db/pool.js";
-import {safe} from "./saas-commercial.routes.js";
+import {safe,directLicenses,licenseStatus} from "./saas-commercial.routes.js";
 import {assertSmtpReady,buildPublicBaseUrl,createTrackingToken,sendCommercialEmail,trackingHash} from "../services/commercial-email.service.js";
 import {contractStatus,readJson} from "../services/commercial-rules.js";
 import {contractDocx,contractPdf} from "../services/contract-documents.service.js";
@@ -27,9 +27,28 @@ const select=`SELECT c.*,p.proposal_number,
 async function get(id:number){const [rows]=await pool.query<any[]>(`${select} WHERE c.id=?`,[id]);if(!rows[0])throw Object.assign(new Error("Contrato não encontrado."),{status:404});return rows[0];}
 
 contractsRouter.get("/",safe(async(req,res)=>{
-  const status=req.query.status?contractStatus(String(req.query.status)):null,q=String(req.query.q||"").trim(),productCode=String(req.query.productCode||"").trim(),where:string[]=[],args:any[]=[];
+  const includeLicenses=req.query.includeLicenses==="1";
+  const filter=String(req.query.status||"");
+  const licenseOnly=includeLicenses&&["ACTIVE","TRIAL","PAST_DUE","SUSPENDED"].includes(filter);
+  const status=filter&&!licenseOnly?contractStatus(filter):null,q=String(req.query.q||"").trim(),productCode=String(req.query.productCode||"").trim(),where:string[]=[],args:any[]=[];
   if(status){where.push("c.status=?");args.push(status);}if(productCode){where.push("cp.code=?");args.push(productCode);}if(q){where.push("(c.contract_number LIKE ? OR c.company_name LIKE ? OR c.cnpj LIKE ?)");args.push(`%${q}%`,`%${q}%`,`%${q}%`);}
-  const [rows]=await pool.query<any[]>(`${select} ${where.length?"WHERE "+where.join(" AND "):""} ORDER BY c.id DESC LIMIT 500`,args);res.json(rows.map(r=>({...r,features:readJson(r.features_json,{})})));
+  const [rows]=licenseOnly?[[]]:await pool.query<any[]>(`${select} ${where.length?"WHERE "+where.join(" AND "):""} ORDER BY c.id DESC LIMIT 500`,args);
+  const contracts=rows.map(r=>({...r,features:readJson(r.features_json,{})}));
+  if(!includeLicenses||(productCode&&productCode!=="PONTO_CERTO")||(status&&status!=="CANCELED"))return res.json(contracts);
+
+  const conditions:string[]=[],values:string[]=[];
+  if(filter){conditions.push(`(${licenseStatus})=?`);values.push(filter);}
+  if(q){
+    const document=q.replace(/[.\/\s-]/g,"");
+    conditions.push("(t.name LIKE ? OR bp.billing_legal_name LIKE ? OR bp.billing_document LIKE ? OR CAST(t.id AS CHAR)=?)");
+    values.push(`%${q}%`,`%${q}%`,`%${document||q}%`,q);
+  }
+  const [licenses]=await pool.query<any[]>(`SELECT 'LICENSE' AS origin,t.id AS tenant_id,t.name AS company_name,
+    bp.billing_document AS cnpj,p.name AS plan_name_snapshot,COALESCE(tc.price_monthly,p.price_monthly) AS price_monthly,
+    ${licenseStatus} AS status, 'Ponto Certo' AS product_name
+    ${directLicenses}
+    ${conditions.map(condition=>"AND "+condition).join(" ")} ORDER BY t.name LIMIT 500`,values);
+  res.json([...contracts,...licenses]);
 }));
 
 contractsRouter.post("/from-proposal/:proposalId(\\d+)",safe(async(req,res)=>{

@@ -1,3 +1,4 @@
+import {ContractEditor} from "./SaasPlans";
 import {useState} from "react";
 import {api} from "../api";
 import {Icon} from "../components/Icon";
@@ -7,15 +8,27 @@ import {CommercialEmailComposer,CommercialEmailHistory} from "./CommercialEmailC
 import {apiMessage} from "../utils";
 import {formatCnpj} from "../utils/masks";
 
-const labels:Record<string,string>={DRAFT:"Rascunho",GENERATED:"Gerado",SENT:"Enviado",SIGNED:"Assinado",CANCELED:"Cancelado"};
+const labels:Record<string,string>={ACTIVE:"Ativo",TRIAL:"Em teste",PAST_DUE:"Pagamento pendente",SUSPENDED:"Suspenso",DRAFT:"Rascunho",GENERATED:"Gerado",SENT:"Enviado",SIGNED:"Assinado",CANCELED:"Cancelado"};
 const editable=(c:any)=>({revision:c.revision,contractDate:c.contract_date?.slice(0,10)||"",startDate:c.start_date?.slice(0,10)||null,termMonths:c.term_months==null?null:Number(c.term_months),dueDay:c.due_day==null?null:Number(c.due_day),paymentMethod:c.payment_method||null,adjustmentRule:c.adjustment_rule||null,notes:c.notes||null,forum:c.forum||null,clientRepresentative:c.client_representative||null,pontoCertoRepresentative:c.ponto_certo_representative||null});
 const statusClass=(status:string)=>`commercial-status status-${String(status||"").toLowerCase()}`;
 
 export function ContractsPage(){
   const [q,setQ]=useState(""),[status,setStatus]=useState(""),[selected,setSelected]=useState<number|null>(()=>Number(new URLSearchParams(location.hash.split('?')[1]).get('id'))||null);
-  const params=new URLSearchParams();if(q)params.set("q",q);if(status)params.set("status",status);
+  const [license,setLicense]=useState<number|null>(null);
+  const params=new URLSearchParams({includeLicenses:"1"});if(q)params.set("q",q);if(status)params.set("status",status);
   const r=useResource(`/saas/contracts${params.size?`?${params}`:""}`);
-  return <><div className="commercial-heading"><div><span className="commercial-kicker">Negociações</span><h1>Contratos</h1><p>Controle contratos originados de propostas aprovadas, revisões, documentos e ativação do cliente após assinatura.</p></div></div><div className="commercial-filters"><Field label="Buscar"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Contrato, cliente ou CNPJ"/></Field><Field label="Status"><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">Todos</option>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Field></div><ResourceState resource={r}>{r.data?.length?<section className="commercial-panel table-panel"><div className="table-scroll"><table><thead><tr><th>Contrato</th><th>Cliente</th><th>Produto</th><th>Plano</th><th>Valor</th><th>Início</th><th>Status</th><th>Proposta</th><th>Ações</th></tr></thead><tbody>{r.data.map((c:any)=><tr key={c.id}><td><strong>{c.contract_number}</strong><small>Revisão {c.revision||1}</small>{c.product_subscription_id&&<a href={`#saas/product-subscriptions?product=${c.product_code}`}>Assinatura #{c.product_subscription_id}</a>}</td><td><strong>{c.company_name}</strong><small>{formatCnpj(c.cnpj)||"CNPJ não informado"}</small></td><td>{c.product_name||"Ponto Certo"}</td><td>{c.plan_name_snapshot}</td><td><strong>{money(c.price_monthly)}</strong></td><td>{c.start_date?.slice(0,10).split("-").reverse().join("/")||"—"}</td><td><span className={statusClass(c.status)}>{labels[c.status]||c.status}</span></td><td>{c.proposal_number}</td><td><button className="secondary compact" onClick={()=>setSelected(c.id)}>Abrir</button></td></tr>)}</tbody></table></div></section>:<div className="commercial-empty"><div className="commercial-empty-icon"><Icon name="contract" size={24}/></div><strong>Nenhum contrato encontrado</strong><p>Gere um contrato a partir de uma proposta aprovada.</p><a className="secondary" href="#saas/proposals">Ir para propostas</a></div>}</ResourceState>{selected&&<ContractDetails id={selected} onClose={()=>setSelected(null)} onChange={r.reload}/>}</>;
+  return <><div className="commercial-heading"><div><span className="commercial-kicker">Negociações</span><h1>Contratos</h1><p>Consulte as licenças do Ponto Certo e os contratos gerados por proposta.</p></div></div><div className="commercial-filters"><Field label="Buscar"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Contrato, cliente ou CNPJ"/></Field><Field label="Status"><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">Todos</option>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Field></div><ResourceState resource={r}>{r.data?.length?<section className="commercial-panel table-panel"><div className="table-scroll"><table><thead><tr><th>Contrato</th><th>Cliente</th><th>Produto</th><th>Plano</th><th>Valor</th><th>Início</th><th>Status</th><th>Proposta</th><th>Ações</th></tr></thead><tbody>{r.data.map((c:any)=>c.origin==="LICENSE"?(
+    <tr key={"license-"+c.tenant_id}>
+      <td><strong>Licença #{c.tenant_id}</strong><small>Cadastro direto</small></td>
+      <td><strong>{c.company_name}</strong><small>{formatCnpj(c.cnpj)||"CNPJ não informado"}</small></td>
+      <td>{c.product_name}</td><td>{c.plan_name_snapshot||"—"}</td>
+      <td><strong>{c.price_monthly==null?"—":money(c.price_monthly)}</strong><small>Mensal</small></td>
+      <td>—</td><td><span className={statusClass(c.status)}>{labels[c.status]||c.status}</span></td>
+      <td>—</td><td><button className="secondary compact" onClick={()=>setLicense(c.tenant_id)}>Abrir licença</button></td>
+    </tr>
+  ):<tr key={c.id}><td><strong>{c.contract_number}</strong><small>Revisão {c.revision||1}</small>{c.product_subscription_id&&<a href={`#saas/product-subscriptions?product=${c.product_code}`}>Assinatura #{c.product_subscription_id}</a>}</td><td><strong>{c.company_name}</strong><small>{formatCnpj(c.cnpj)||"CNPJ não informado"}</small></td><td>{c.product_name||"Ponto Certo"}</td><td>{c.plan_name_snapshot}</td><td><strong>{money(c.price_monthly)}</strong></td><td>{c.start_date?.slice(0,10).split("-").reverse().join("/")||"—"}</td><td><span className={statusClass(c.status)}>{labels[c.status]||c.status}</span></td><td>{c.proposal_number}</td><td><button className="secondary compact" onClick={()=>setSelected(c.id)}>Abrir</button></td></tr>)}</tbody></table></div></section>:<div className="commercial-empty"><div className="commercial-empty-icon"><Icon name="contract" size={24}/></div><strong>Nenhum contrato encontrado</strong><p>Gere um contrato a partir de uma proposta aprovada.</p><a className="secondary" href="#saas/proposals">Ir para propostas</a></div>}</ResourceState>
+    {license&&<ContractEditor tenantId={license} onClose={()=>{setLicense(null);void r.reload()}}/>}
+    {selected&&<ContractDetails id={selected} onClose={()=>setSelected(null)} onChange={r.reload}/>}</>;
 }
 
 function ContractDetails({id,onClose,onChange}:{id:number;onClose:()=>void;onChange:()=>Promise<void>}){
